@@ -1,4 +1,4 @@
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -81,7 +81,7 @@ pub struct Event<O: Clone> {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
     /// Wall-clock time at which the event was created.
-    pub timestamp: DateTime<Utc>,
+    pub timestamp: Timestamp,
 }
 
 impl<O: Clone> Event<O> {
@@ -94,7 +94,7 @@ impl<O: Clone> Event<O> {
             progress: Some(p),
             data: None,
             error: None,
-            timestamp: Utc::now(),
+            timestamp: Timestamp::now(),
         }
     }
 
@@ -107,7 +107,7 @@ impl<O: Clone> Event<O> {
             progress: None,
             data: Some(data),
             error: None,
-            timestamp: Utc::now(),
+            timestamp: Timestamp::now(),
         }
     }
 
@@ -120,7 +120,7 @@ impl<O: Clone> Event<O> {
             progress: None,
             data: None,
             error: Some(message.into()),
-            timestamp: Utc::now(),
+            timestamp: Timestamp::now(),
         }
     }
 
@@ -133,7 +133,7 @@ impl<O: Clone> Event<O> {
             progress: None,
             data: Some(data),
             error: None,
-            timestamp: Utc::now(),
+            timestamp: Timestamp::now(),
         }
     }
 
@@ -146,7 +146,7 @@ impl<O: Clone> Event<O> {
             progress: None,
             data: None,
             error: Some(err.into()),
-            timestamp: Utc::now(),
+            timestamp: Timestamp::now(),
         }
     }
 }
@@ -163,9 +163,7 @@ mod tests {
             progress: Some(progress),
             data: None,
             error: None,
-            timestamp: DateTime::parse_from_rfc3339("2026-01-01T00:00:00Z")
-                .unwrap()
-                .with_timezone(&Utc),
+            timestamp: "2026-01-01T00:00:00Z".parse().unwrap(),
         }
     }
 

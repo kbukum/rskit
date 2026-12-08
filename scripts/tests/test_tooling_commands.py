@@ -7,10 +7,13 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
 
 from . import support  # noqa: F401
 from rskit_tool.cargo import Package, packages_for_paths
 from rskit_tool.cli import build_parser
+from rskit_tool.commands import checks
 from rskit_tool.commands.checks import find_crowded_modules
 from rskit_tool.commands.ci import feature_arg_sets, group_by_workspace, run_lint, run_test
 from rskit_tool.errors import ToolError
@@ -19,6 +22,22 @@ from rskit_tool.process import ParallelTask, run, run_parallel
 
 
 class ToolingCommandTests(unittest.TestCase):
+    def test_lockfile_audit_only_exempts_unreachable_chrono(self) -> None:
+        manifest = ROOT / "core/Cargo.toml"
+        for resolved, exempt in (("serde_with v3.24.0\n", True), ("chrono v0.4.45\n", False)):
+            with self.subTest(resolved=resolved):
+                with mock.patch.object(checks, "load_toml", return_value={"package": [{"name": "chrono"}]}):
+                    with mock.patch.object(checks, "run", return_value=SimpleNamespace(stdout=resolved)) as run_command:
+                        checks.audit_lockfile(manifest)
+
+                tree_command = run_command.call_args_list[0].args[0]
+                self.assertIn("--all-features", tree_command)
+                self.assertIn("--locked", tree_command)
+                self.assertEqual(tree_command[tree_command.index("--target") + 1], "all")
+                audit_command = run_command.call_args_list[1].args[0]
+                self.assertIn("--deny", audit_command)
+                self.assertEqual("RUSTSEC-2026-0543" in audit_command, exempt)
+
     def test_changed_tooling_paths_select_all_packages(self) -> None:
         packages = [
             Package(

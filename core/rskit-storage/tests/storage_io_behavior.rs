@@ -1491,7 +1491,7 @@ fn stored_file_fields() {
         key: "test/file.txt".to_string(),
         size: 42,
         content_type: "text/plain".to_string(),
-        stored_at: chrono::Utc::now(),
+        stored_at: jiff::Timestamp::now(),
         metadata: HashMap::new(),
     };
     assert_eq!(stored.key, "test/file.txt");

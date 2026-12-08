@@ -1,6 +1,6 @@
 //! CloudEvents-inspired event envelope for domain events.
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use rskit_errors::{AppError, AppResult, ErrorCode};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -25,7 +25,7 @@ pub struct Event {
     #[serde(default)]
     pub version: String,
     /// When the event was created.
-    pub timestamp: DateTime<Utc>,
+    pub timestamp: Timestamp,
     /// Arbitrary event payload.
     pub data: serde_json::Value,
 }
@@ -44,7 +44,7 @@ impl Event {
             subject: String::new(),
             content_type: "application/json".to_string(),
             version: "1.0".to_string(),
-            timestamp: Utc::now(),
+            timestamp: Timestamp::now(),
             data: serde_json::Value::Null,
         }
     }

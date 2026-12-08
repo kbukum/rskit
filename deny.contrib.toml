@@ -58,6 +58,8 @@ skip = [
     { name = "hashbrown", reason = "dashmap/governor, jsonschema/referencing, and indexmap depend on different stable hashbrown lines" },
     { name = "hmac", reason = "PKCS/PBKDF2 transitive deps and cloud SDK signing use different stable hmac lines" },
     { name = "http", reason = "AWS SDK still carries http 0.2 while hyper/reqwest/tonic use http 1.x" },
+    { name = "jiff", version = "0.2", reason = "Google Cloud SDK still uses Jiff 0.2 while rskit and AWS protocol tests use Jiff 1" },
+    { name = "jiff-core", version = "0.1", reason = "Google Cloud SDK's Jiff 0.2 uses jiff-core 0.1 while Jiff 1 uses jiff-core 1" },
     { name = "nom", reason = "AMQP protocol and ASN.1 parser stacks depend on different stable nom lines" },
     { name = "num-bigint", reason = "redis 1.6 uses num-bigint 0.5 while AWS protocol-test and x509-parser stacks still use num-bigint 0.4" },
     { name = "rand", reason = "async-nats/nkeys use rand 0.8, shared resilience/telemetry paths use rand 0.9, and Google/RabbitMQ transitive paths use rand 0.10" },

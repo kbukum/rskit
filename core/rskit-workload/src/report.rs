@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 
 use crate::state::WorkloadState;
 
@@ -44,9 +44,9 @@ pub struct WorkloadStatus {
     /// Whether all readiness checks pass (Kubernetes).
     pub ready: bool,
     /// When the workload started, if known.
-    pub started_at: Option<DateTime<Utc>>,
+    pub started_at: Option<Timestamp>,
     /// When the workload stopped, if known.
-    pub stopped_at: Option<DateTime<Utc>>,
+    pub stopped_at: Option<Timestamp>,
     /// Process exit code, if the workload has exited.
     pub exit_code: Option<i32>,
     /// Human-readable status message.
@@ -69,7 +69,7 @@ pub struct WorkloadInfo {
     /// Labels attached to the workload.
     pub labels: HashMap<String, String>,
     /// Creation time.
-    pub created: DateTime<Utc>,
+    pub created: Timestamp,
     /// Kubernetes namespace.
     pub namespace: String,
 }
@@ -105,7 +105,7 @@ pub struct WorkloadEvent {
     /// Event kind (e.g. `"start"`, `"stop"`, `"die"`, `"oom"`, `"restart"`).
     pub event: String,
     /// When the event occurred.
-    pub timestamp: DateTime<Utc>,
+    pub timestamp: Timestamp,
     /// Human-readable detail.
     pub message: String,
 }
@@ -188,7 +188,7 @@ pub struct ImageDiskEntry {
     /// Size in bytes shared with other images.
     pub shared_size: i64,
     /// Image creation time.
-    pub created: DateTime<Utc>,
+    pub created: Timestamp,
 }
 
 /// Detailed metadata for a single image.
@@ -207,7 +207,7 @@ pub struct ImageDetail {
     /// Image operating system.
     pub os: String,
     /// Image creation time.
-    pub created: DateTime<Utc>,
+    pub created: Timestamp,
     /// Selected container configuration baked into the image.
     pub config: ImageConfig,
     /// Layer digests, base to top.
@@ -237,7 +237,7 @@ pub struct ImageEvent {
     /// Image identifier.
     pub image_id: String,
     /// When the event occurred.
-    pub timestamp: DateTime<Utc>,
+    pub timestamp: Timestamp,
 }
 
 #[cfg(test)]
@@ -285,7 +285,7 @@ mod tests {
                 repo_tags: vec!["nginx:latest".into()],
                 size: 1024,
                 shared_size: 512,
-                created: Utc::now(),
+                created: Timestamp::now(),
             }],
             ..Default::default()
         };
@@ -302,7 +302,7 @@ mod tests {
             size: 4096,
             architecture: "amd64".into(),
             os: "linux".into(),
-            created: Utc::now(),
+            created: Timestamp::now(),
             config: ImageConfig {
                 env: vec!["PATH=/usr/bin".into()],
                 ..Default::default()
@@ -319,7 +319,7 @@ mod tests {
             action: "pull".into(),
             image_ref: "nginx:latest".into(),
             image_id: "sha256:abc".into(),
-            timestamp: Utc::now(),
+            timestamp: Timestamp::now(),
         };
         assert_eq!(event.action, "pull");
     }

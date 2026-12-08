@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use uuid::Uuid;
 
 /// A generic message that can be sent to or received from a message broker.
@@ -15,7 +15,7 @@ pub struct Message<T> {
     /// Arbitrary key-value headers attached to the message.
     pub headers: HashMap<String, String>,
     /// Timestamp when the message was created.
-    pub timestamp: DateTime<Utc>,
+    pub timestamp: Timestamp,
     /// The partition the message was sent to or read from.
     pub partition: Option<i32>,
     /// The offset within the partition.
@@ -30,7 +30,7 @@ impl<T> Message<T> {
             key: None,
             payload,
             headers: HashMap::new(),
-            timestamp: Utc::now(),
+            timestamp: Timestamp::now(),
             partition: None,
             offset: None,
         }

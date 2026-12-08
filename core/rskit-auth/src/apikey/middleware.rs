@@ -170,8 +170,8 @@ mod tests {
     use std::{convert::Infallible, future::Ready};
 
     use async_trait::async_trait;
-    use chrono::Utc;
     use http::{Request, Response, StatusCode};
+    use jiff::Timestamp;
     use rskit_errors::AppError;
     use tower::{Layer, Service, ServiceExt};
 
@@ -196,7 +196,7 @@ mod tests {
                     grace_ends_at: None,
                     rotated_by_id: None,
                     last_used_at: None,
-                    created_at: Utc::now(),
+                    created_at: Timestamp::now(),
                 })
             } else {
                 Err(AppError::invalid_token())
@@ -385,7 +385,7 @@ mod tests {
             grace_ends_at: None,
             rotated_by_id: None,
             last_used_at: None,
-            created_at: Utc::now(),
+            created_at: Timestamp::now(),
         });
 
         let response = service.call(request).await.unwrap();

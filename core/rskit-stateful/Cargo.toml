@@ -19,7 +19,7 @@ rustdoc-args = ["--cfg", "docsrs"]
 
 [dependencies]
 # External
-chrono       = { workspace = true }
+jiff         = { workspace = true }
 parking_lot  = { workspace = true }
 serde        = { workspace = true }
 tokio        = { workspace = true, features = ["time"] }

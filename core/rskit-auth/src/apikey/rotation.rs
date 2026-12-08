@@ -1,18 +1,18 @@
 //! API key rotation with grace periods.
 
-use chrono::{DateTime, Duration, Utc};
+use jiff::{SignedDuration, Timestamp};
 use rskit_errors::{AppError, ErrorCode};
 
 use super::{GenerateResult, Key, KeySpec, Manager, Store, validate};
 
 /// Default grace period: 7 days.
-pub const DEFAULT_GRACE_PERIOD: Duration = Duration::days(7);
+pub const DEFAULT_GRACE_PERIOD: SignedDuration = SignedDuration::from_hours(7 * 24);
 
 /// Rotation settings for API keys.
 #[derive(Debug, Clone)]
 pub struct RotationConfig {
     /// Grace period for the old key.
-    pub grace_period: Duration,
+    pub grace_period: SignedDuration,
     /// Replacement key identifier.
     pub new_key_id: String,
     /// Replacement key owner.
@@ -24,7 +24,7 @@ pub struct RotationConfig {
     /// Replacement scopes. Empty reuses the existing key scopes.
     pub scopes: Vec<String>,
     /// Optional replacement expiry.
-    pub expires_at: Option<DateTime<Utc>>,
+    pub expires_at: Option<Timestamp>,
 }
 
 impl Default for RotationConfig {
@@ -49,7 +49,7 @@ pub struct RotationResult {
     /// Persisted replacement record.
     pub record: Key,
     /// Grace period end for the old key.
-    pub grace_ends_at: DateTime<Utc>,
+    pub grace_ends_at: Timestamp,
 }
 
 impl<S: Store> Manager<S> {
@@ -91,6 +91,13 @@ impl<S: Store> Manager<S> {
             config.prefix.clone()
         };
 
+        let grace_ends_at = Timestamp::now()
+            .checked_add(config.grace_period)
+            .map_err(|error| {
+                AppError::invalid_input("grace_period", "rotation grace deadline is out of range")
+                    .with_cause(error)
+            })?;
+
         let (issued, record) = self
             .issue_key(KeySpec {
                 key_id: config.new_key_id.clone(),
@@ -102,7 +109,6 @@ impl<S: Store> Manager<S> {
             })
             .await?;
 
-        let grace_ends_at = Utc::now() + config.grace_period;
         self.store()
             .set_rotation(old_key_id, grace_ends_at, Some(record.id.clone()))
             .await?;
@@ -121,7 +127,7 @@ fn invalid_input_error(message: impl Into<String>) -> AppError {
 
 #[cfg(test)]
 mod tests {
-    use chrono::Utc;
+    use jiff::Timestamp;
 
     use super::{KeySpec, RotationConfig};
     use crate::apikey::Store;
@@ -201,7 +207,7 @@ mod tests {
             rotation.record.scopes,
             vec![String::from("read"), String::from("write")]
         );
-        assert!(rotation.grace_ends_at > Utc::now());
+        assert!(rotation.grace_ends_at > Timestamp::now());
         assert!(!rotation.issued.plain_key.is_empty());
     }
 

@@ -1,6 +1,6 @@
 //! API key manager: issuing and validating keys.
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use rskit_errors::{AppError, ErrorCode};
 
 use super::{GenerateResult, Hasher, Key, Store, split_key, validate};
@@ -19,7 +19,7 @@ pub struct KeySpec {
     /// Granted scopes.
     pub scopes: Vec<String>,
     /// Optional expiry.
-    pub expires_at: Option<DateTime<Utc>>,
+    pub expires_at: Option<Timestamp>,
 }
 
 /// Manager for issuing, validating, and rotating API keys.
@@ -64,7 +64,7 @@ impl<S: Store> Manager<S> {
             grace_ends_at: None,
             rotated_by_id: None,
             last_used_at: None,
-            created_at: Utc::now(),
+            created_at: Timestamp::now(),
         };
         self.store.create(record.clone()).await?;
         Ok((issued, record))
@@ -99,7 +99,7 @@ impl<S: Store> Manager<S> {
             ));
         }
 
-        let used_at = Utc::now();
+        let used_at = Timestamp::now();
         self.store.update_last_used(&matched.id, used_at).await?;
         matched.last_used_at = Some(used_at);
         Ok(matched)

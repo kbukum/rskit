@@ -135,8 +135,8 @@ impl Validator {
     #[must_use]
     pub fn before(mut self, field: &str, value: &str, deadline: &str) -> Self {
         match (
-            chrono::DateTime::parse_from_rfc3339(value),
-            chrono::DateTime::parse_from_rfc3339(deadline),
+            value.parse::<jiff::Timestamp>(),
+            deadline.parse::<jiff::Timestamp>(),
         ) {
             (Ok(v), Ok(d)) if v >= d => {
                 self.add(field, format!("must be before {deadline}"));
@@ -151,8 +151,8 @@ impl Validator {
     #[must_use]
     pub fn after(mut self, field: &str, value: &str, floor: &str) -> Self {
         match (
-            chrono::DateTime::parse_from_rfc3339(value),
-            chrono::DateTime::parse_from_rfc3339(floor),
+            value.parse::<jiff::Timestamp>(),
+            floor.parse::<jiff::Timestamp>(),
         ) {
             (Ok(v), Ok(f)) if v <= f => {
                 self.add(field, format!("must be after {floor}"));

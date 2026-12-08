@@ -31,6 +31,8 @@ Notable changes, following [Keep a Changelog](https://keepachangelog.com/en/1.1.
 
 ### Security
 
+- **Breaking (time)**: Replace unmaintained `chrono` with `jiff::Timestamp` for UTC timestamps, keeping the RFC 3339 wire format. Reset token generation now reports out-of-range expiry, and API-key rotation uses `jiff::SignedDuration`.
+- Update `libz-sys`, `libsqlite3-sys`, `serde_json` and `url` to patched releases. NATS keeps token and username/password authentication without enabling the unused NKey dependency.
 - Update `rustls` to 0.23.46, `quinn-proto` to 0.11.19 and `zip` to 9 to resolve RUSTSEC-2026-0346 to 0349 and the `quinn-proto` and `zip` advisories; `rskit-fs` archive extraction adapts to the zip 9 name API.
 - Update `rustls-webpki` to 0.103.16, and `webpki-roots` and `webpki-root-certs` to 1.0.10, to resolve RUSTSEC-2026-0381, 0382 and 0383 (distrusted emSign intermediates).
 - Refresh all lockfiles: `libz-sys` 1.1.32 resolves RUSTSEC-2026-0418, and the unmaintained `pin-utils` (RUSTSEC-2026-0441) leaves the graph.

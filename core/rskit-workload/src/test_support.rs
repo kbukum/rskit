@@ -4,9 +4,9 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use chrono::Utc;
 use futures::StreamExt;
 use futures::stream::BoxStream;
+use jiff::Timestamp;
 use rskit_errors::{AppError, AppResult, ErrorCode};
 
 use crate::config::WorkloadConfig;
@@ -104,7 +104,7 @@ impl EventWatcher for FakeManager {
             id: "1".into(),
             name: "api".into(),
             event: "start".into(),
-            timestamp: Utc::now(),
+            timestamp: Timestamp::now(),
             message: String::new(),
         };
         Ok(futures::stream::iter(vec![Ok(event)]).boxed())
@@ -142,7 +142,7 @@ impl ImageInspector for FakeManager {
             size: 4096,
             architecture: "amd64".into(),
             os: "linux".into(),
-            created: Utc::now(),
+            created: Timestamp::now(),
             config: ImageConfig::default(),
             layers: Vec::new(),
         })
@@ -159,7 +159,7 @@ impl ImageEventWatcher for FakeManager {
             action: "pull".into(),
             image_ref: "nginx:latest".into(),
             image_id: "sha256:abc".into(),
-            timestamp: Utc::now(),
+            timestamp: Timestamp::now(),
         };
         Ok(futures::stream::iter(vec![Ok(event)]).boxed())
     }

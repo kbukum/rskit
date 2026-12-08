@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use rskit_errors::AppResult;
 use serde::Serialize;
 
@@ -51,7 +51,7 @@ pub struct DeadLetterEnvelope<T> {
     /// Number of retries attempted before DLQ routing.
     pub retry_count: u32,
     /// UTC timestamp when the DLQ envelope was created.
-    pub timestamp: DateTime<Utc>,
+    pub timestamp: Timestamp,
     /// Redacted message headers/metadata.
     pub headers: HashMap<String, String>,
     /// Original payload for typed in-process use. Serialized DLQ envelopes omit this field
@@ -130,7 +130,7 @@ impl<T: Send + Sync + Clone + DeadLetterPayloadSummary + 'static> MessageHandler
                     original_topic: backup.topic.clone(),
                     error: sanitize_summary(&e.to_string()),
                     retry_count: retry_count(&backup.headers),
-                    timestamp: Utc::now(),
+                    timestamp: Timestamp::now(),
                     headers: redact_headers(&backup.headers),
                     payload_summary: backup.payload.dead_letter_payload_summary(),
                     payload: backup.payload,

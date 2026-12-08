@@ -1,4 +1,4 @@
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use parking_lot::Mutex;
 use rskit_errors::{AppError, AppResult, ErrorCode};
 use std::collections::HashMap;
@@ -97,7 +97,7 @@ pub struct AuditEntry<S, C> {
     /// Version after the transition.
     pub version: u64,
     /// Wall-clock time when the transition was applied, serialized as an RFC 3339 string.
-    pub recorded_at: DateTime<Utc>,
+    pub recorded_at: Timestamp,
 }
 
 /// Persistence hook for snapshots and audit entries.
@@ -217,7 +217,7 @@ where
             to: to.clone(),
             context,
             version: snapshot.version,
-            recorded_at: Utc::now(),
+            recorded_at: Timestamp::now(),
         };
 
         for persistence in &self.persistence {
@@ -339,7 +339,7 @@ mod tests {
             to: OrderState::Submitted,
             context: true,
             version: 3,
-            recorded_at: DateTime::from_timestamp(1_700_000_000, 0).unwrap(),
+            recorded_at: Timestamp::from_second(1_700_000_000).unwrap(),
         };
         let json = serde_json::to_string(&audit).unwrap();
         // Lock the snake_case fields and RFC 3339 timestamp shared with the sibling kits.

@@ -20,7 +20,6 @@ rskit-util.workspace = true
 aws-sdk-s3 = { workspace = true }
 async-trait  = { workspace = true }
 bytes        = { workspace = true }
-chrono       = { workspace = true }
 serde        = { workspace = true }
 serde_json   = { workspace = true }
 tracing      = { workspace = true }

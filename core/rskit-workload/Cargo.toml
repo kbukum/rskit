@@ -24,7 +24,7 @@ rustdoc-args = ["--cfg", "docsrs"]
 # External
 async-trait  = { workspace = true }
 serde        = { workspace = true }
-chrono       = { workspace = true }
+jiff         = { workspace = true }
 tracing      = { workspace = true }
 parking_lot  = { workspace = true }
 futures      = { workspace = true }

@@ -323,15 +323,15 @@ fn password_concurrent_hashing() {
 #[test]
 fn reset_token_unique() {
     let generator = ResetTokenGenerator::new(Duration::from_mins(5));
-    let (t1, _) = generator.generate();
-    let (t2, _) = generator.generate();
+    let (t1, _) = generator.generate().unwrap();
+    let (t2, _) = generator.generate().unwrap();
     assert_ne!(t1, t2);
 }
 
 #[test]
 fn reset_token_is_base64url() {
     let generator = ResetTokenGenerator::new(Duration::from_mins(5));
-    let (token, _) = generator.generate();
+    let (token, _) = generator.generate().unwrap();
     assert!(
         token
             .chars()
@@ -343,31 +343,31 @@ fn reset_token_is_base64url() {
 #[test]
 fn reset_token_length_is_43() {
     let generator = ResetTokenGenerator::new(Duration::from_mins(5));
-    let (token, _) = generator.generate();
+    let (token, _) = generator.generate().unwrap();
     assert_eq!(token.len(), 43);
 }
 
 #[test]
 fn reset_token_expiry_in_future() {
     let generator = ResetTokenGenerator::new(Duration::from_mins(10));
-    let (_, exp) = generator.generate();
-    assert!(exp > chrono::Utc::now());
+    let (_, exp) = generator.generate().unwrap();
+    assert!(exp > jiff::Timestamp::now());
 }
 
 #[test]
 fn reset_token_short_ttl() {
     let generator = ResetTokenGenerator::new(Duration::from_secs(1));
-    let (_, exp) = generator.generate();
-    let now = chrono::Utc::now();
-    let diff = exp.signed_duration_since(now);
-    assert!(diff.num_seconds() <= 2);
+    let (_, exp) = generator.generate().unwrap();
+    let now = jiff::Timestamp::now();
+    let diff = exp.duration_since(now);
+    assert!(diff.as_secs() <= 2);
 }
 
 #[test]
 fn reset_token_long_ttl() {
     let generator = ResetTokenGenerator::new(Duration::from_hours(24));
-    let (_, exp) = generator.generate();
-    let now = chrono::Utc::now();
-    let diff = exp.signed_duration_since(now);
-    assert!(diff.num_seconds() >= 86390);
+    let (_, exp) = generator.generate().unwrap();
+    let now = jiff::Timestamp::now();
+    let diff = exp.duration_since(now);
+    assert!(diff.as_secs() >= 86390);
 }
