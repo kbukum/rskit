@@ -11,8 +11,7 @@ updates:
     commit-message:
       prefix: "ci"
     labels:
-      - "dependencies"
-      - "ci"
+      - "area:ci"
     groups:
       actions:
         patterns:

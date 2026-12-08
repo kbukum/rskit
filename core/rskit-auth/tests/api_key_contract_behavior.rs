@@ -2,15 +2,11 @@
 
 use std::time::Duration;
 
-use chrono::{Duration as ChronoDuration, Utc};
+use jiff::{SignedDuration, Timestamp};
 use rskit_auth::apikey::{Hasher, HashingConfig, Key, KeyValidationError, split_key, validate};
 use rskit_auth::{AuthClaims, AuthOutcome, MissingCredentialPolicy, ResetTokenGenerator};
 
-fn key(
-    is_active: bool,
-    expires_at: Option<chrono::DateTime<Utc>>,
-    grace_ends_at: Option<chrono::DateTime<Utc>>,
-) -> Key {
+fn key(is_active: bool, expires_at: Option<Timestamp>, grace_ends_at: Option<Timestamp>) -> Key {
     Key {
         id: "key-1".into(),
         owner_id: "owner".into(),
@@ -23,7 +19,7 @@ fn key(
         grace_ends_at,
         rotated_by_id: None,
         last_used_at: None,
-        created_at: Utc::now(),
+        created_at: Timestamp::now(),
     }
 }
 
@@ -63,11 +59,18 @@ fn key_validation_distinguishes_revoked_expired_and_grace_period() {
         validate(&key(false, None, None)).unwrap_err().to_string(),
         KeyValidationError::Revoked.to_string()
     );
-    assert!(key(true, Some(Utc::now() - ChronoDuration::minutes(5)), None).is_expired_past_grace());
+    assert!(
+        key(
+            true,
+            Some(Timestamp::now() - SignedDuration::from_mins(5)),
+            None
+        )
+        .is_expired_past_grace()
+    );
     assert!(matches!(
         validate(&key(
             true,
-            Some(Utc::now() - ChronoDuration::minutes(5)),
+            Some(Timestamp::now() - SignedDuration::from_mins(5)),
             None
         )),
         Err(KeyValidationError::Expired)
@@ -75,12 +78,19 @@ fn key_validation_distinguishes_revoked_expired_and_grace_period() {
     assert!(
         !key(
             true,
-            Some(Utc::now() - ChronoDuration::minutes(5)),
-            Some(Utc::now() + ChronoDuration::minutes(5))
+            Some(Timestamp::now() - SignedDuration::from_mins(5)),
+            Some(Timestamp::now() + SignedDuration::from_mins(5))
         )
         .is_expired_past_grace()
     );
-    assert!(key(true, None, Some(Utc::now() - ChronoDuration::minutes(1))).is_expired_past_grace());
+    assert!(
+        key(
+            true,
+            None,
+            Some(Timestamp::now() - SignedDuration::from_mins(1))
+        )
+        .is_expired_past_grace()
+    );
 }
 
 #[test]
@@ -102,12 +112,12 @@ fn auth_outcome_claims_and_missing_policy_are_typed() {
 #[test]
 fn reset_tokens_are_url_safe_and_expire_after_ttl() {
     let generator = ResetTokenGenerator::new(Duration::from_mins(1));
-    let (token, expires_at) = generator.generate();
+    let (token, expires_at) = generator.generate().unwrap();
     assert_eq!(token.len(), 43);
     assert!(
         token
             .chars()
             .all(|ch| ch.is_ascii_alphanumeric() || ch == '-' || ch == '_')
     );
-    assert!(expires_at > Utc::now());
+    assert!(expires_at > Timestamp::now());
 }

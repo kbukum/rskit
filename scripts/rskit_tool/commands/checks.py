@@ -139,9 +139,8 @@ def run_readiness(args: argparse.Namespace) -> int:
     run(["cargo", "deny", "--manifest-path", "examples/Cargo.toml", "--config", "deny.examples.toml", "check", "licenses", "advisories", "sources", "bans"])
 
     print("==> Running cargo-audit...")
-    run(["cargo", "audit", "--deny", "warnings", "--file", "core/Cargo.lock"])
-    run(["cargo", "audit", "--deny", "warnings", "--file", "contrib/Cargo.lock"])
-    run(["cargo", "audit", "--deny", "warnings", "--file", "examples/Cargo.lock"])
+    for manifest in WORKSPACES.values():
+        audit_lockfile(manifest)
 
     print("==> Checking fuzz targets exist...")
     missing = [
@@ -155,6 +154,27 @@ def run_readiness(args: argparse.Namespace) -> int:
         return 1
     print("✓ Repository guardrail sweep passed")
     return 0
+
+
+def audit_lockfile(manifest: Path) -> None:
+    """Audit the lockfile, verifying Cargo's inactive chrono entry before exempting it."""
+
+    lockfile = manifest.with_name("Cargo.lock")
+    command = ["cargo", "audit", "--deny", "warnings", "--file", str(lockfile)]
+    if any(package["name"] == "chrono" for package in load_toml(lockfile)["package"]):
+        # Cargo records serde_with's disabled weak dependency in the lockfile (Cargo #10801).
+        tree = run(
+            [
+                "cargo", "tree", "--manifest-path", str(manifest), "--locked",
+                "--workspace", "--all-features", "--target", "all",
+                "--edges", "normal,build,dev", "--prefix", "none", "--format", "{p}",
+            ],
+            capture=True,
+        )
+        if not any(line.startswith("chrono v") for line in tree.stdout.splitlines()):
+            print(f"{lockfile.relative_to(ROOT)}: chrono is locked but unreachable; exempting RUSTSEC-2026-0543")
+            command.extend(["--ignore", "RUSTSEC-2026-0543"])
+    run(command)
 
 
 def check_runtime_panic_hazards() -> list[str]:

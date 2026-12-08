@@ -3,8 +3,8 @@
 use std::fmt;
 
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
-use chrono::{DateTime, Utc};
 use hmac::{Hmac, KeyInit, Mac};
+use jiff::Timestamp;
 use rskit_errors::{AppError, AppResult, ErrorCode};
 use serde::{Deserialize, Serialize};
 use sha2::Sha256;
@@ -80,15 +80,15 @@ pub struct Key {
     /// Whether the key is active.
     pub is_active: bool,
     /// Expiry time.
-    pub expires_at: Option<DateTime<Utc>>,
+    pub expires_at: Option<Timestamp>,
     /// Grace period end after rotation.
-    pub grace_ends_at: Option<DateTime<Utc>>,
+    pub grace_ends_at: Option<Timestamp>,
     /// Replacement key ID after rotation.
     pub rotated_by_id: Option<String>,
     /// Last successful validation time.
-    pub last_used_at: Option<DateTime<Utc>>,
+    pub last_used_at: Option<Timestamp>,
     /// Creation timestamp.
-    pub created_at: DateTime<Utc>,
+    pub created_at: Timestamp,
 }
 
 impl fmt::Debug for Key {
@@ -115,7 +115,7 @@ impl Key {
     /// Return `true` when the key is expired and beyond any grace period.
     #[must_use]
     pub fn is_expired_past_grace(&self) -> bool {
-        let now = Utc::now();
+        let now = Timestamp::now();
         if let Some(grace_ends_at) = self.grace_ends_at
             && now > grace_ends_at
         {
@@ -289,7 +289,7 @@ fn validate_prefix(prefix: &str) -> AppResult<()> {
 #[cfg(test)]
 mod tests {
     use super::{GenerateResult, Hasher, HashingConfig, Key, split_key};
-    use chrono::Utc;
+    use jiff::Timestamp;
 
     #[test]
     fn hashing_config_debug_redacts_pepper() {
@@ -328,7 +328,7 @@ mod tests {
             grace_ends_at: None,
             rotated_by_id: None,
             last_used_at: None,
-            created_at: Utc::now(),
+            created_at: Timestamp::now(),
         };
 
         let hasher_debug = format!("{hasher:?}");
@@ -398,7 +398,7 @@ mod tests {
             grace_ends_at: None,
             rotated_by_id: None,
             last_used_at: None,
-            created_at: chrono::Utc::now(),
+            created_at: jiff::Timestamp::now(),
         };
 
         let formatted = format!("{key:?}");

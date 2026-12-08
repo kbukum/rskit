@@ -39,11 +39,7 @@ fn stored_file_serde_pins_wire_field_names() {
     let mut metadata = std::collections::HashMap::new();
     metadata.insert("owner".to_string(), "team".to_string());
     let stored = StoredFile::new("uploads/report.pdf", 1024, Some("application/pdf"))
-        .with_stored_at(
-            "2024-01-02T03:04:05Z"
-                .parse::<chrono::DateTime<chrono::Utc>>()
-                .unwrap(),
-        )
+        .with_stored_at("2024-01-02T03:04:05Z".parse().unwrap())
         .with_metadata(metadata);
 
     let value = serde_json::to_value(&stored).unwrap();

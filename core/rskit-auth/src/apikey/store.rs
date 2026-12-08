@@ -1,7 +1,7 @@
 //! Store trait for API key persistence.
 
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use rskit_errors::AppError;
 
 use super::Key;
@@ -16,12 +16,12 @@ pub trait Store: Send + Sync {
     /// Retrieve a key by ID.
     async fn get_by_id(&self, key_id: &str) -> Result<Key, AppError>;
     /// Update last-used timestamp.
-    async fn update_last_used(&self, key_id: &str, used_at: DateTime<Utc>) -> Result<(), AppError>;
+    async fn update_last_used(&self, key_id: &str, used_at: Timestamp) -> Result<(), AppError>;
     /// Set rotation metadata.
     async fn set_rotation(
         &self,
         key_id: &str,
-        grace_ends_at: DateTime<Utc>,
+        grace_ends_at: Timestamp,
         rotated_by_id: Option<String>,
     ) -> Result<(), AppError>;
     /// Enable or disable a key.

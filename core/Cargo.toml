@@ -134,7 +134,7 @@ prost = "0.14"
 
 # Utilities
 uuid = { version = "1", features = ["v4", "serde"] }
-chrono = { version = "0.4", features = ["serde"] }
+jiff = { version = "1.1", default-features = false, features = ["std", "serde"] }
 async-trait = "0.1"
 # Stay on the parking_lot line tokio uses so the graph keeps one copy.
 parking_lot = "0.12"
@@ -208,7 +208,7 @@ hkdf = "0.13"
 csv = "1.3"
 git2 = { version = "0.21", default-features = false }
 image = { version = "0.25", default-features = false, features = ["bmp", "gif", "ico", "jpeg", "png", "rayon", "tiff", "webp"] }
-rmcp = { version = "3.9", default-features = false }
+rmcp = { version = "3.12.1", default-features = false }
 
 # Internal
 rskit = { package = "rskit-suite", path = "rskit", version = "0.2.0-alpha.1" }

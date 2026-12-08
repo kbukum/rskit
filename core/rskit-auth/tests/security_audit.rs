@@ -259,15 +259,15 @@ fn argon2_unicode_password_roundtrip() {
 #[test]
 fn reset_tokens_are_unique() {
     let generator = ResetTokenGenerator::new(std::time::Duration::from_mins(5));
-    let (t1, _) = generator.generate();
-    let (t2, _) = generator.generate();
+    let (t1, _) = generator.generate().unwrap();
+    let (t2, _) = generator.generate().unwrap();
     assert_ne!(t1, t2, "Reset tokens should be unique");
 }
 
 #[test]
 fn reset_token_has_sufficient_entropy() {
     let generator = ResetTokenGenerator::new(std::time::Duration::from_mins(5));
-    let (token, _) = generator.generate();
+    let (token, _) = generator.generate().unwrap();
     assert!(
         token.len() >= 40,
         "Reset token should have sufficient length (got {})",
@@ -278,9 +278,9 @@ fn reset_token_has_sufficient_entropy() {
 #[test]
 fn reset_token_expiry_is_in_future() {
     let generator = ResetTokenGenerator::new(std::time::Duration::from_mins(5));
-    let (_, exp) = generator.generate();
+    let (_, exp) = generator.generate().unwrap();
     assert!(
-        exp > chrono::Utc::now(),
+        exp > jiff::Timestamp::now(),
         "Reset token expiry should be in the future"
     );
 }

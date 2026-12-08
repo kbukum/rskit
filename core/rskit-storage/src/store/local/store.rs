@@ -3,10 +3,12 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use jiff::Timestamp;
 use rskit_errors::{AppError, AppResult, ErrorCode};
 use rskit_fs::{async_io, sync_io};
 
 use crate::FileSource;
+use crate::meta::file_timestamp;
 
 use super::super::{FileStore, StoredFile, UploadOptions, prefixed_key};
 use super::config::LocalStoreConfig;
@@ -275,8 +277,9 @@ impl FileStore for LocalStore {
 
         let stored_at = meta
             .modified
-            .map(chrono::DateTime::<chrono::Utc>::from)
-            .unwrap_or_else(chrono::Utc::now);
+            .map(file_timestamp)
+            .transpose()?
+            .unwrap_or_else(Timestamp::now);
 
         Ok(StoredFile::new(key, meta.len, Some(&mime)).with_stored_at(stored_at))
     }
@@ -324,8 +327,9 @@ impl FileStore for LocalStore {
                 let key = prefixed_key(Some(prefix), filename.to_string_lossy().as_ref());
                 let stored_at = meta
                     .modified
-                    .map(chrono::DateTime::<chrono::Utc>::from)
-                    .unwrap_or_else(chrono::Utc::now);
+                    .map(file_timestamp)
+                    .transpose()?
+                    .unwrap_or_else(Timestamp::now);
                 results.push(StoredFile::new(key, meta.len, None).with_stored_at(stored_at));
             }
         }

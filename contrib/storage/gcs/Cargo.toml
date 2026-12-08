@@ -21,7 +21,6 @@ rskit-errors.workspace = true
 rskit-storage.workspace = true
 async-trait   = { workspace = true }
 bytes         = { workspace = true }
-chrono        = { workspace = true }
 serde         = { workspace = true }
 serde_json    = { workspace = true }
 google-cloud-storage = { workspace = true }

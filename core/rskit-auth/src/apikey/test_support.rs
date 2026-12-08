@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use parking_lot::Mutex;
 use rskit_errors::AppError;
 
@@ -41,7 +41,7 @@ impl Store for MemoryStore {
             .ok_or_else(|| AppError::not_found("API key", Some(key_id)))
     }
 
-    async fn update_last_used(&self, key_id: &str, used_at: DateTime<Utc>) -> Result<(), AppError> {
+    async fn update_last_used(&self, key_id: &str, used_at: Timestamp) -> Result<(), AppError> {
         if let Some(key) = self.keys.lock().get_mut(key_id) {
             key.last_used_at = Some(used_at);
         }
@@ -51,7 +51,7 @@ impl Store for MemoryStore {
     async fn set_rotation(
         &self,
         key_id: &str,
-        grace_ends_at: DateTime<Utc>,
+        grace_ends_at: Timestamp,
         rotated_by_id: Option<String>,
     ) -> Result<(), AppError> {
         if let Some(key) = self.keys.lock().get_mut(key_id) {

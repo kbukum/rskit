@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
 /// Default MIME type used when storage metadata does not provide one.
@@ -16,7 +16,7 @@ pub struct StoredFile {
     /// MIME content type.
     pub content_type: String,
     /// When the file was stored.
-    pub stored_at: DateTime<Utc>,
+    pub stored_at: Timestamp,
     /// Arbitrary metadata.
     pub metadata: HashMap<String, String>,
 }
@@ -29,7 +29,7 @@ impl StoredFile {
             key: key.into(),
             size,
             content_type: content_type_or_default(content_type).to_string(),
-            stored_at: Utc::now(),
+            stored_at: Timestamp::now(),
             metadata: HashMap::new(),
         }
     }
@@ -43,7 +43,7 @@ impl StoredFile {
 
     /// Override the storage timestamp.
     #[must_use]
-    pub fn with_stored_at(mut self, stored_at: DateTime<Utc>) -> Self {
+    pub fn with_stored_at(mut self, stored_at: Timestamp) -> Self {
         self.stored_at = stored_at;
         self
     }

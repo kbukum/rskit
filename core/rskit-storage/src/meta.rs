@@ -1,7 +1,9 @@
 //! File metadata and MIME type detection.
 
-use chrono::{DateTime, Utc};
-use rskit_errors::AppResult;
+use std::time::SystemTime;
+
+use jiff::Timestamp;
+use rskit_errors::{AppError, AppResult, ErrorCode};
 use rskit_fs::async_io::file;
 use serde::{Deserialize, Serialize};
 
@@ -19,9 +21,9 @@ pub struct FileMeta {
     /// File size in bytes.
     pub size: Option<u64>,
     /// Creation timestamp.
-    pub created_at: Option<DateTime<Utc>>,
+    pub created_at: Option<Timestamp>,
     /// Last modification timestamp.
-    pub modified_at: Option<DateTime<Utc>>,
+    pub modified_at: Option<Timestamp>,
     /// Checksum (e.g., SHA-256 hex string).
     pub checksum: Option<String>,
 }
@@ -120,6 +122,12 @@ pub async fn detect_kind(source: &FileSource) -> AppResult<FileKind> {
     Ok(FileKind::from_mime(&mime))
 }
 
+pub(crate) fn file_timestamp(time: SystemTime) -> AppResult<Timestamp> {
+    Timestamp::try_from(time).map_err(|error| {
+        AppError::new(ErrorCode::InvalidFormat, "file timestamp is out of range").with_cause(error)
+    })
+}
+
 /// Extract full metadata from a file source.
 pub async fn file_meta(source: &FileSource) -> AppResult<FileMeta> {
     let mime_type = detect_mime(source).await?;
@@ -131,8 +139,8 @@ pub async fn file_meta(source: &FileSource) -> AppResult<FileMeta> {
             let ext = p.extension().map(|e| e.to_string_lossy().to_string());
             let (created, modified) = match file::metadata(p).await {
                 Ok(meta) => {
-                    let created = meta.created.map(DateTime::<Utc>::from);
-                    let modified = meta.modified.map(DateTime::<Utc>::from);
+                    let created = meta.created.map(file_timestamp).transpose()?;
+                    let modified = meta.modified.map(file_timestamp).transpose()?;
                     (created, modified)
                 }
                 Err(_) => (None, None),
