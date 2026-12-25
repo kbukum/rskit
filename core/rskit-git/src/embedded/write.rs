@@ -57,7 +57,8 @@ impl IndexManager for Git2Repository {
         opts.include_untracked(false)
             .include_ignored(false)
             .recurse_untracked_dirs(false)
-            .renames_head_to_index(true);
+            .renames_head_to_index(true)
+            .update_index(false);
 
         let statuses = self
             .repo

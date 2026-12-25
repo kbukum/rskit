@@ -86,7 +86,6 @@ fn ensure_isolated_git_config() {
             git2::ConfigLevel::System,
             git2::ConfigLevel::Global,
             git2::ConfigLevel::XDG,
-            git2::ConfigLevel::ProgramData,
         ] {
             // SAFETY: libgit2 search-path configuration is process-global. It is
             // set once, before any identity-sensitive test reads config, and only

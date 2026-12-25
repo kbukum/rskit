@@ -30,11 +30,7 @@ impl RefManager for Git2Repository {
             .map_err(GitError::Internal)?
             .map(|item| {
                 let (branch, kind) = item.map_err(GitError::Internal)?;
-                let name = branch
-                    .name()
-                    .map_err(GitError::Internal)?
-                    .unwrap_or_default()
-                    .to_string();
+                let name = branch.name().map_err(GitError::Internal)?.to_string();
                 let target = branch
                     .get()
                     .target()
@@ -44,7 +40,7 @@ impl RefManager for Git2Repository {
                     branch
                         .upstream()
                         .ok()
-                        .and_then(|upstream| upstream.name().ok().flatten().map(str::to_string))
+                        .and_then(|upstream| upstream.name().ok().map(str::to_string))
                 } else {
                     None
                 };
@@ -290,16 +286,10 @@ impl RemoteManager for Git2Repository {
         let upstream = branch.upstream().map_err(|_| GitError::RefNotFound {
             refname: format!(
                 "{branch}@{{upstream}}",
-                branch = branch.name().ok().flatten().unwrap_or_default()
+                branch = branch.name().unwrap_or_default()
             ),
         })?;
-        upstream
-            .name()
-            .map_err(GitError::Internal)?
-            .map(str::to_string)
-            .ok_or_else(|| {
-                AppError::invalid_input("branch", "upstream branch name is not valid utf-8")
-            })
+        Ok(upstream.name().map_err(GitError::Internal)?.to_string())
     }
 }
 
@@ -372,16 +362,11 @@ fn push_refspecs(remote: &git2::Remote<'_>, opts: Option<&PushOptions>) -> AppRe
 }
 
 fn collect_git_strings<'a>(
-    iter: impl IntoIterator<Item = Result<Option<&'a str>, git2::Error>>,
+    iter: impl IntoIterator<Item = Result<&'a str, git2::Error>>,
 ) -> AppResult<Vec<String>> {
-    let mut values = Vec::new();
-    for item in iter {
-        let Some(value) = item.map_err(GitError::Internal)? else {
-            return Err(AppError::invalid_format("git string array", "utf-8 string"));
-        };
-        values.push(value.to_string());
-    }
-    Ok(values)
+    iter.into_iter()
+        .map(|item| Ok(item.map_err(GitError::Internal)?.to_string()))
+        .collect()
 }
 
 fn map_config_error(key: &str, err: git2::Error) -> rskit_errors::AppError {

@@ -37,6 +37,8 @@ Notable changes, following [Keep a Changelog](https://keepachangelog.com/en/1.1.
 - Update `rustls-webpki` to 0.103.16, and `webpki-roots` and `webpki-root-certs` to 1.0.10, to resolve RUSTSEC-2026-0381, 0382 and 0383 (distrusted emSign intermediates).
 - Refresh all lockfiles: `libz-sys` 1.1.32 resolves RUSTSEC-2026-0418, and the unmaintained `pin-utils` (RUSTSEC-2026-0441) leaves the graph.
 - Update `tokio` to 1.54.1 and `ctutils` to 0.4.5 to resolve RUSTSEC-2026-0386 and RUSTSEC-2026-0385; the `rskit-process` PTY master registers its fd with `AsyncFd::register`.
+- **Breaking (git)**: update `git2` to 0.22 (libgit2 2.0) to resolve RUSTSEC-2026-0706. `GitError::Internal` carries the new `git2::Error` type, system libgit2 builds need 2.0, SHA-256 repositories are rejected, and non-UTF-8 branch names return errors instead of empty names.
+- Update `serde` to 1.0.230 to leave the yanked 1.0.229.
 
 ## [v0.2.0-alpha.8] - 2026-08-16
 

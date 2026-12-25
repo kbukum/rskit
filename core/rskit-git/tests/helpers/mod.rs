@@ -136,7 +136,7 @@ fn write_file(dir: &Path, path: &str, content: &str) {
     std::fs::write(&full, content).expect("failed to write file");
 }
 
-fn run_git(dir: &Path, args: &[&str]) -> String {
+pub fn run_git(dir: &Path, args: &[&str]) -> String {
     let cmd = ProcessSpec::new("git").args(args.iter().copied()).dir(dir);
     let out = run(&cmd, &ProcessConfig::default().with_timeout(None)).expect("failed to run git");
     if !out.success() {
