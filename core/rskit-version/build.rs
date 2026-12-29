@@ -20,7 +20,26 @@ use std::time::{SystemTime, UNIX_EPOCH};
 const MAX_REPRESENTABLE_EPOCH: i64 = 253_402_300_799;
 
 fn command_stdout(program: &str, args: &[&str]) -> String {
-    Command::new(program)
+    let mut command = Command::new(program);
+    // Describe the repository containing this package, not one named by a calling git hook.
+    for var in [
+        "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+        "GIT_COMMON_DIR",
+        "GIT_CONFIG",
+        "GIT_DIR",
+        "GIT_GRAFT_FILE",
+        "GIT_IMPLICIT_WORK_TREE",
+        "GIT_INDEX_FILE",
+        "GIT_NO_REPLACE_OBJECTS",
+        "GIT_OBJECT_DIRECTORY",
+        "GIT_PREFIX",
+        "GIT_REPLACE_REF_BASE",
+        "GIT_SHALLOW_FILE",
+        "GIT_WORK_TREE",
+    ] {
+        command.env_remove(var);
+    }
+    command
         .args(args)
         .output()
         .ok()

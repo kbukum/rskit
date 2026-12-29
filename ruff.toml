@@ -1,0 +1,7 @@
+target-version = "py311"
+line-length = 120
+extend-exclude = ["target", "tmp", ".github/hooks"]  # the agent guard is kept verbatim
+force-exclude = true
+
+[lint]
+select = ["E", "F", "W", "I", "B", "UP", "SIM", "RUF"]

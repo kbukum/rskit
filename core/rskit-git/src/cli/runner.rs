@@ -9,6 +9,25 @@ use crate::error::GitError;
 
 pub(crate) const SIGNING_TIMEOUT: Duration = Duration::from_secs(30);
 
+/// Variables that point git at a repository, such as those git exports to hooks. Remove them when running git for an explicit directory.
+///
+/// This is `git rev-parse --local-env-vars` without the `-c` configuration carriers (`GIT_CONFIG_COUNT`, `GIT_CONFIG_PARAMETERS`), which git itself also keeps when it enters another repository.
+pub const REPOSITORY_ENV_VARS: [&str; 13] = [
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+    "GIT_COMMON_DIR",
+    "GIT_CONFIG",
+    "GIT_DIR",
+    "GIT_GRAFT_FILE",
+    "GIT_IMPLICIT_WORK_TREE",
+    "GIT_INDEX_FILE",
+    "GIT_NO_REPLACE_OBJECTS",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_PREFIX",
+    "GIT_REPLACE_REF_BASE",
+    "GIT_SHALLOW_FILE",
+    "GIT_WORK_TREE",
+];
+
 /// Git CLI command runner rooted at a repository.
 pub struct GitCli {
     root: PathBuf,
@@ -43,10 +62,13 @@ impl GitCli {
         args: &[&str],
         timeout: Option<Duration>,
     ) -> AppResult<ProcessResult> {
-        let command = ProcessSpec::new("git")
-            .args(args.iter().copied())
-            .dir(&self.root)
-            .env("GIT_TERMINAL_PROMPT", "0");
+        let command = REPOSITORY_ENV_VARS.iter().fold(
+            ProcessSpec::new("git")
+                .args(args.iter().copied())
+                .dir(&self.root)
+                .env("GIT_TERMINAL_PROMPT", "0"),
+            |spec, var| spec.env_remove(*var),
+        );
         let config = ProcessConfig::default().with_timeout(timeout);
         rskit_process::run(&command, &config)
     }

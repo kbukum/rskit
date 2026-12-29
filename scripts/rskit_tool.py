@@ -9,7 +9,7 @@ import sys
 def main_entry() -> int:
     """Run the tooling app after validating the Python runtime."""
 
-    if sys.version_info < (3, 11):
+    if sys.version_info < (3, 11):  # noqa: UP036 - older interpreters need this message
         print("error: rskit tooling requires Python 3.11+ (tomllib)", file=sys.stderr)
         return 1
 

@@ -1,0 +1,8 @@
+# Reviewed false positives: test fixtures (dummy keys and tokens) in history. Add one fingerprint per finding.
+d5aed7b8dff1f0dfc4c48ec67d71d9490bad4707:core/rskit-server/testdata/key.pem:private-key:1
+55beba5713a70b921bdd6999535423b2f4ad360e:core/rskit-logging/src/masking/tests.rs:jwt:166
+47209991a56f999ccacef5bbb11bb07d48fb2a86:crates/rskit-auth/testdata/rsa_private_key.pem:private-key:1
+82f9568aa3fd28a20ceb454de19623a35fe87d24:crates/rskit-auth/src/apikey/key.rs:stripe-access-token:133
+82f9568aa3fd28a20ceb454de19623a35fe87d24:crates/rskit-auth/src/apikey/key.rs:stripe-access-token:140
+82f9568aa3fd28a20ceb454de19623a35fe87d24:crates/rskit-auth/src/apikey/key.rs:stripe-access-token:146
+3766afe7ba30a0ff49c956be69e1fc2a9e7893ef:crates/rskit-logging/src/masking.rs:jwt:657

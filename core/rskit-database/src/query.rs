@@ -209,9 +209,9 @@ impl QueryParams {
         self.page_size
     }
 
-    /// SQL `OFFSET` value.
+    /// SQL `OFFSET` value, saturating for page numbers beyond the `i64` range.
     pub fn offset(&self) -> i64 {
-        (self.page - 1) * self.page_size
+        self.page.saturating_sub(1).saturating_mul(self.page_size)
     }
 
     /// Iterate equality conditions as `(field, value)` pairs.
@@ -520,6 +520,12 @@ mod tests {
     fn negative_page_clamps_to_one() {
         let params = parse_query_string("page=-5", &default_config());
         assert_eq!(params.page, 1);
+    }
+
+    #[test]
+    fn huge_page_saturates_offset() {
+        let params = parse_query_string("page=9223372036854775807&page_size=10", &default_config());
+        assert_eq!(params.offset(), i64::MAX);
     }
 
     // -- defaults ------------------------------------------------------------

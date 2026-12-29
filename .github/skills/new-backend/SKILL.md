@@ -24,7 +24,7 @@ Study an existing adapter under `contrib/<domain>/` for the exact shape before w
    cargo new --lib contrib/<domain>/<name>          # e.g. contrib/storage/s3
    ```
 
-Add it to the `contrib/Cargo.toml` member pattern and wire a feature flag in the `rskit` facade for the integration.
+   Add it to the `contrib/Cargo.toml` member pattern and wire a feature flag in the `rskit` facade for the integration.
 
 2. **Define a typed `Config`** for the backend (endpoint, credentials source, timeouts, bucket/topic names). No stringly-typed escape hatch. Validate it at construction — this is a trust boundary.
 

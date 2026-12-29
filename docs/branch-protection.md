@@ -19,4 +19,4 @@ The `main` branch should be protected with:
 - ✅ No force pushes
 - ✅ No branch deletions
 
-Configure at: https://github.com/kbukum/rskit/settings/branches
+Configure at: <https://github.com/kbukum/rskit/settings/branches>

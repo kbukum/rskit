@@ -91,9 +91,7 @@ def normalize_version_map(raw: Mapping[str, str]) -> dict[str, str]:
             continue
         existing = normalized.get(bare)
         if existing is not None and existing != version:
-            raise ToolError(
-                f"error: conflicting versions for {bare} in version map: {existing} vs {version}"
-            )
+            raise ToolError(f"error: conflicting versions for {bare} in version map: {existing} vs {version}")
         normalized[bare] = version
     return normalized
 
@@ -114,7 +112,7 @@ def set_readme_dependency_versions(text: str, versions: Mapping[str, str]) -> tu
         target = versions.get(match["crate"])
         if target is None:
             return match[0]
-        return f"{match['crate']}{match['lead']}{target}\""
+        return f'{match["crate"]}{match["lead"]}{target}"'
 
     rewritten = _README_PIN_RE.sub(replace, text)
     return rewritten, rewritten != text
@@ -131,11 +129,7 @@ def source_readmes() -> list[Path]:
 
     readmes = [ROOT / "README.md"]
     for workspace_dir in ("core", "contrib"):
-        readmes.extend(
-            path
-            for path in sorted((ROOT / workspace_dir).rglob("README.md"))
-            if "target" not in path.parts
-        )
+        readmes.extend(path for path in sorted((ROOT / workspace_dir).rglob("README.md")) if "target" not in path.parts)
     return [path for path in readmes if path.is_file()]
 
 

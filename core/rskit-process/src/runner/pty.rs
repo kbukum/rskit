@@ -15,8 +15,8 @@ use tracing::debug;
 use crate::process_group::group_alive;
 use crate::pty::{PtyIo, PtyMaster, PtyPair, install_controlling_tty, open_pty};
 use crate::{
-    AppError, AppResult, EnvPolicy, ErrorCode, InputPolicy, ProcessConfig, ProcessResult,
-    ProcessSpec, ProcessSupervisor, command::spawn_error, supervisor::end_lingering_group_async,
+    AppError, AppResult, ErrorCode, InputPolicy, ProcessConfig, ProcessResult, ProcessSpec,
+    ProcessSupervisor, command::spawn_error, supervisor::end_lingering_group_async,
 };
 
 use super::lifecycle::wait_for_completion;
@@ -199,12 +199,7 @@ fn configure_pty_command(
         cmd.current_dir(dir);
     }
 
-    if matches!(spec.env_policy, EnvPolicy::Empty) {
-        cmd.env_clear();
-    }
-    for (key, value) in &spec.env {
-        cmd.env(key, value);
-    }
+    spec.apply_environment(cmd.as_std_mut());
     // No `setpgid` isolation here: the controlling-tty hook calls `setsid`,
     // which already places the child in its own session and process group.
 }

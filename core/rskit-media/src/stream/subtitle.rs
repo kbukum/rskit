@@ -365,7 +365,10 @@ fn parse_time_dotted(s: &str) -> Option<u64> {
         _ => return None,
     };
 
-    Some(h * 3_600_000 + m * 60_000 + sec * 1000 + frac)
+    h.checked_mul(3_600_000)?
+        .checked_add(m.checked_mul(60_000)?)?
+        .checked_add(sec.checked_mul(1000)?)?
+        .checked_add(frac)
 }
 
 /// Strip HTML/VTT tags like `<b>`, `<i>`, `<c>`, `<u>`, `<ruby>`, etc.
@@ -400,6 +403,15 @@ mod tests {
     use crate::time::TimeRange;
 
     use super::*;
+
+    #[test]
+    fn out_of_range_timestamps_are_rejected_without_overflow() {
+        let hours = u64::MAX;
+        let cue = format!("1\n{hours}:00:00,000 --> {hours}:00:01,000\ntext");
+        assert!(SubtitleTrack::from_srt(&cue).is_err());
+        let cue = format!("WEBVTT\n\n00:{hours}.000 --> 00:01.000\ntext");
+        assert!(SubtitleTrack::from_vtt(&cue).is_err());
+    }
 
     #[test]
     fn malformed_srt_and_vtt_blocks_are_skipped_or_rejected() {

@@ -1,0 +1,95 @@
+name: Deep Tests
+
+# Mutation testing of the security-relevant crates and short fuzz runs of the parsers. Scheduled and on demand;
+# it does not gate merges.
+on:
+  schedule:
+    - cron: '0 3 * * 6'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  mutants:
+    name: Mutants (${{ matrix.crate }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix:
+        # The security coverage profile in toven.toml.
+        crate: [rskit-auth, rskit-authz, rskit-encryption, rskit-errors, rskit-resilience, rskit-security]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31  # v1
+        with:
+          toolchain: "1.97"
+      - name: Install mold linker
+        run: sudo apt-get install -y mold
+      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02  # v2.91.1
+        with:
+          tool: cargo-mutants@27.1.0,cargo-nextest@0.9.152
+      - name: Run mutation tests
+        env:
+          CRATE: ${{ matrix.crate }}
+        # In place: the core facade has path dependencies outside core/, which a copied tree would miss.
+        run: cargo mutants --in-place --manifest-path core/Cargo.toml -p "$CRATE" --all-features --test-tool nextest --output .
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        if: always()
+        with:
+          name: mutants-${{ matrix.crate }}
+          path: mutants.out
+          if-no-files-found: ignore
+
+  fuzz:
+    name: Fuzz (${{ matrix.target }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        target:
+          - auth_jwt_decode
+          - codec_framing
+          - database_query
+          - encryption_envelope
+          - errors_problem_detail
+          - http_request_parse
+          - jwt_parser
+          - schema_validation
+          - subtitle_parsers
+          - util_parsers
+          - validation_inputs
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install nightly toolchain
+        run: rustup toolchain install nightly --profile minimal
+      - name: Install mold linker
+        run: sudo apt-get install -y mold
+      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02  # v2.91.1
+        with:
+          tool: cargo-fuzz@0.13.2
+      - name: Fuzz for five minutes
+        # cargo-fuzz needs a Cargo project in the working directory; rskit has no root manifest.
+        working-directory: core
+        env:
+          TARGET: ${{ matrix.target }}
+        run: cargo +nightly fuzz run --fuzz-dir ../fuzz "$TARGET" -- -max_total_time=300
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        if: failure()
+        with:
+          name: fuzz-${{ matrix.target }}
+          path: fuzz/artifacts
+          if-no-files-found: ignore

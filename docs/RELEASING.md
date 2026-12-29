@@ -22,7 +22,17 @@ Read the phase-specific requirements below before mutating. Published tags and c
 
 Use a clean, current `main` and maintainer access. Setup tools through `make setup` and `scripts/setup.sh --release` when needed: Git, gh, Cargo, nextest, deny, audit, llvm-cov, cyclonedx, cosign, and the pinned Toven binary.
 
-`CARGO_REGISTRY_TOKEN` is required for actual crates.io publication. CI skips publication when it is absent; skipped publication is not a completed release.
+CI publishes through [trusted publishing](#trusted-publishing). Local publication needs a `CARGO_REGISTRY_TOKEN` in your environment.
+
+## Trusted publishing
+
+[release.yml](../.github/workflows/release.yml) exchanges its GitHub OIDC identity for a short-lived crates.io token, so no registry secret is stored. One-time setup by an owner:
+
+1. Create the GitHub environment `release` with required reviewers, limited to the `main` branch and `v*` tags.
+2. For every published crate, add a GitHub trusted publisher on crates.io: owner `kbukum`, repository `rskit`, workflow `release.yml`, environment `release`. The [crates.io API](https://crates.io/api/openapi.json) (`POST /api/v1/trusted_publishing/github_configs`) can script this.
+3. Delete the `CARGO_REGISTRY_TOKEN` repository secret and revoke that token on crates.io.
+
+Trusted publishing cannot create a crate. Publish a new crate's first version with a personal token (`cargo publish -p <crate>` in dependency order), then add its trusted publisher before the next release.
 
 ## Flow at a glance
 
@@ -81,7 +91,7 @@ Confirm both signature and signer before pushing. `make release-tag` checks the 
 
 Publish a GitHub Release using the **existing** signed tag, target `main`, reviewed notes, and the prerelease flag when applicable. The `release.published` event triggers [release.yml](../.github/workflows/release.yml); a tag push alone does not.
 
-CI installs checksum-verified Toven, checks reachability and readiness, gates coverage, rehearses publishing, publishes in dependency order when credentials exist, and attaches signed CycloneDX SBOMs.
+CI installs checksum-verified Toven, checks reachability and readiness, gates coverage, rehearses publishing, waits for `release` environment approval, publishes in dependency order with trusted publishing, and attaches signed CycloneDX SBOMs. Publication retries with fresh tokens because each lasts 30 minutes.
 
 For authorized local publication with credentials configured:
 
@@ -91,7 +101,7 @@ make release-publish
 
 ## 6. Verify the workflow release
 
-Find the workflow run for the **exact tag and commit**, not merely the latest run. Inspect its status and failed logs; confirm publication was executed rather than skipped.
+Find the workflow run for the **exact tag and commit**, not merely the latest run. Inspect its status and failed logs; confirm publication ran. A publish pass marked failed is expected when a later pass completed it.
 
 ### Recovery from a partial or failed release
 

@@ -12,8 +12,11 @@ base64 = "0.22"
 jsonwebtoken = { version = "10", features = ["rust_crypto"] }
 libfuzzer-sys = "0.4"
 rskit-auth = { path = "../core/rskit-auth" }
+rskit-codec = { path = "../core/rskit-codec" }
+rskit-database = { path = "../core/rskit-database" }
 rskit-encryption = { path = "../core/rskit-encryption" }
 rskit-errors = { path = "../core/rskit-errors" }
+rskit-media = { path = "../core/rskit-media" }
 rskit-schema = { path = "../core/rskit-schema" }
 rskit-util = { path = "../core/rskit-util" }
 rskit-validation = { path = "../core/rskit-validation" }
@@ -66,5 +69,23 @@ doc = false
 [[bin]]
 name = "validation_inputs"
 path = "fuzz_targets/validation_inputs.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "codec_framing"
+path = "fuzz_targets/codec_framing.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "database_query"
+path = "fuzz_targets/database_query.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "subtitle_parsers"
+path = "fuzz_targets/subtitle_parsers.rs"
 test = false
 doc = false

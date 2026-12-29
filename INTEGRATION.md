@@ -59,6 +59,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 ```
 
 **Modules involved**:
+
 - `rskit-discovery` — `Discovery`, `Registry`, `ServiceInstance`, `DiscoveryServer`
 - `rskit-server` — `HttpServer`, `GrpcServer`
 - `rskit-logging` — `Logger`
@@ -161,6 +162,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 ```
 
 **Modules involved**:
+
 - `rskit-messaging` — `MessageHandler`, `Message`, middleware builders
 - `rskit-messaging::kafka` — `KafkaConsumer`, `KafkaConfig`
 - `rskit-resilience` — `RetryPolicy`, `CircuitBreaker`
@@ -218,6 +220,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 ```
 
 **Modules involved**:
+
 - `rskit-grpc` — `GrpcChannel`, `DiscoveryChannel`, `GrpcClientConfig`
 - `rskit-discovery` — `Discovery`, backends, load balancing
 - `tonic` — gRPC codegen and runtime
@@ -268,6 +271,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 ```
 
 **Modules involved**:
+
 - `rskit-httpclient` — `HttpClient`, `HttpClientConfig`, `Request`, `Response`
 - `rskit-resilience` — `Policy`, `RetryPolicy`, `CbConfig`
 - `reqwest` — underlying HTTP library
@@ -333,6 +337,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 ```
 
 **Modules involved**:
+
 - `rskit-messaging` — `EventPublisher`, `Producer`, `Event`
 - `rskit-messaging::kafka` — `KafkaProducer`
 - `serde` — serialization
@@ -394,6 +399,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 ```
 
 **Modules involved**:
+
 - `rskit-process` — `ProcessSpec`, `ProcessConfig`, `run_with_cancel`
 - `rskit-errors` — `AppError`, `ErrorCode`
 - `rskit-logging` — `Logger`
@@ -472,6 +478,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 ```
 
 This architecture provides:
+
 - ✅ **Discoverability** — other services find and call you
 - ✅ **Resilience** — retries, circuit breakers for messaging and HTTP
 - ✅ **Observability** — metrics and tracing through middleware

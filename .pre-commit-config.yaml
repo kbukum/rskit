@@ -1,24 +1,99 @@
+# Fast checks and a secret scan run on commit, heavier checks on push. CI runs `make lint-repo`, the `manual` stage.
+# Install with `make hooks`. Dependabot keeps the pinned revisions current.
+minimum_pre_commit_version: "4.0.0"
+default_install_hook_types: [pre-commit, pre-push]
+default_stages: [pre-commit, manual]
+
 repos:
   - repo: https://github.com/pre-commit/pre-commit-hooks
-    rev: v5.0.0
+    rev: 3e8a8703264a2f4a69428a0aa4dcb512790b2c8c  # frozen: v6.0.0
     hooks:
-      - id: trailing-whitespace
-      - id: end-of-file-fixer
-      - id: check-yaml
+      - id: check-added-large-files
+        stages: [pre-commit, manual]
+      - id: check-json
+        stages: [pre-commit, manual]
+      - id: check-merge-conflict
+        stages: [pre-commit, manual]
       - id: check-toml
+        stages: [pre-commit, manual]
+      - id: check-yaml
+        stages: [pre-commit, manual]
+      - id: detect-private-key
+        exclude: ^core/rskit-(auth/testdata/rsa_private_key\.pem|auth/tests/security_audit\.rs|server/testdata/key\.pem)$  # test fixtures
+        stages: [pre-commit, manual]
+      - id: end-of-file-fixer
+        stages: [pre-commit, manual]
       - id: mixed-line-ending
-        args: ['--fix=lf']
+        args: [--fix=lf]
+        stages: [pre-commit, manual]
+      - id: trailing-whitespace
+        stages: [pre-commit, manual]
+
+  - repo: https://github.com/gitleaks/gitleaks
+    rev: 83d9cd684c87d95d656c1458ef04895a7f1cbd8e  # frozen: v8.30.1
+    hooks:
+      - id: gitleaks
+        entry: scripts/without-git-env.sh --keep-index gitleaks git --pre-commit --redact --staged --verbose
+        stages: [pre-commit]
+      - id: gitleaks
+        name: Detect hardcoded secrets (history)
+        entry: scripts/without-git-env.sh gitleaks git --redact --verbose
+        stages: [pre-push, manual]
+
+  - repo: https://github.com/DavidAnson/markdownlint-cli2
+    rev: f9ea9a3fc0aa417e7aa0eef0d2477acbc75278c3  # frozen: v0.25.0
+    hooks:
+      - id: markdownlint-cli2
+
+  - repo: https://github.com/rhysd/actionlint
+    rev: 914e7df21a07ef503a81201c76d2b11c789d3fca  # frozen: v1.7.12
+    hooks:
+      - id: actionlint
+
+  - repo: https://github.com/zizmorcore/zizmor-pre-commit
+    rev: c7d31dc612dffdd4d3b2f2b88b9660d3ab057ee8  # frozen: v1.33.1
+    hooks:
+      - id: zizmor
+
+  - repo: https://github.com/shellcheck-py/shellcheck-py
+    rev: 745eface02aef23e168a8afb6b5737818efbea95  # frozen: v0.11.0.1
+    hooks:
+      - id: shellcheck
+
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: 580f4ecf88124e8226fb96231fe92f115d14b339  # frozen: v0.17.8
+    hooks:
+      - id: ruff-check
+      - id: ruff-format
+        args: [--check]
+
+  # Local hooks run through without-git-env.sh so nothing they start acts on the hook's repository.
   - repo: local
     hooks:
+      - id: links
+        name: offline link and anchor check
+        # `make hooks` installs the pinned lychee.
+        entry: scripts/without-git-env.sh sh -c 'git ls-files -z "*.md" | xargs -0 lychee --offline --include-fragments --no-progress'
+        language: system
+        types: [markdown]
+        pass_filenames: false
+      - id: agent-guard-test
+        name: agent guard tests
+        entry: scripts/without-git-env.sh python3 .github/hooks/test_guard.py
+        language: system
+        files: ^\.github/hooks/
+        pass_filenames: false
       - id: cargo-fmt
         name: cargo fmt
-        entry: cargo fmt --
+        entry: scripts/without-git-env.sh sh -ec 'for w in core contrib examples; do cargo fmt --manifest-path "$w/Cargo.toml" --all --check; done'
         language: system
         types: [rust]
         pass_filenames: false
-      - id: cargo-clippy
-        name: cargo clippy
-        entry: cargo clippy --workspace --all-targets -- -D warnings
+        stages: [pre-commit]
+      - id: affected-checks
+        name: lint, affected tests, and tooling tests
+        entry: scripts/without-git-env.sh make lint test-affected test-python
         language: system
-        types: [rust]
+        always_run: true
         pass_filenames: false
+        stages: [pre-push]

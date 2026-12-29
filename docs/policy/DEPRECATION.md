@@ -4,7 +4,7 @@ This policy applies once a crate reaches `1.0.0`. In `0.x.y`, APIs may be remove
 
 ## Lifecycle of a deprecated API
 
-```
+```text
    stable ──► deprecated ──► removed
               ↑           ↑
               MINOR       MAJOR
@@ -25,16 +25,16 @@ Every deprecated symbol carries:
 2. The version it was deprecated in.
 3. The replacement (or `no replacement, will be removed in vX.Y.Z`).
 
-```rust
-/// Create an auth checker.
-///
-/// Use [`new_verifier`] which threads `tracing::Span`.
-#[deprecated(
-    since = "1.2.0",
-    note = "use `new_verifier`; will be removed in v2.0.0"
-)]
-pub fn new_auth_checker(cfg: Config) -> Checker { /* … */ }
-```
+   ```rust
+   /// Create an auth checker.
+   ///
+   /// Use [`new_verifier`] which threads `tracing::Span`.
+   #[deprecated(
+       since = "1.2.0",
+       note = "use `new_verifier`; will be removed in v2.0.0"
+   )]
+   pub fn new_auth_checker(cfg: Config) -> Checker { /* … */ }
+   ```
 
 4. A CHANGELOG entry under `### Deprecated` for the release that introduced the deprecation.
 5. (Where helpful) a runtime `tracing::warn!` from the function's first call, gated by `std::sync::OnceLock<()>`, naming the replacement. This is optional — only do it for hot-path APIs where a doc comment is easy to miss.

@@ -33,9 +33,7 @@ def validate_target_subdir(value: str) -> Path:
     path = Path(value)
     target_root = (ROOT / "target").resolve()
     if value == "" or path.is_absolute():
-        raise ToolError(
-            f"error: output directory must be a repo-relative target subdirectory: {value}"
-        )
+        raise ToolError(f"error: output directory must be a repo-relative target subdirectory: {value}")
     resolved = (ROOT / path).resolve()
     try:
         resolved.relative_to(target_root)

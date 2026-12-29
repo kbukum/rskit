@@ -204,7 +204,7 @@ shared_inputs = ["contrib/Cargo.lock", "core/Cargo.lock", "examples/Cargo.lock"]
 # feature surfaces carry no coverage. Contrib adapters declare no cargo features,
 # so this only widens instrumentation to the feature-gated core crates and the
 # facade's feature re-exports.
-argv = ["cargo", "llvm-cov", "--manifest-path", "{module.manifest}", "--workspace", "--all-features", "--lcov", "--output-path", "target/toven/coverage/rust-{module.name}.lcov", "{args}"]
+argv = ["cargo", "llvm-cov", "--locked", "--manifest-path", "{module.manifest}", "--workspace", "--all-features", "--lcov", "--output-path", "target/toven/coverage/rust-{module.name}.lcov", "{args}"]
 cacheable = false
 fan_out = "whole-workspace"
 # `cargo llvm-cov --workspace` measures each workspace atomically and resolves

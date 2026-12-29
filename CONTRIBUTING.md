@@ -115,6 +115,7 @@ cargo test --manifest-path examples/Cargo.toml --workspace
 ### Quick Development Workflow
 
 For rapid iteration:
+
 ```bash
 make help                     # see available targets
 make check-fast               # format + lint + build only (~30s)
@@ -126,6 +127,7 @@ make check                    # full validation before PR
 ```
 
 For CI-like local testing:
+
 ```bash
 make test PROFILE=ci          # with CI profile (retries, no fail-fast)
 ```
@@ -144,7 +146,7 @@ make check
 
 We follow [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/):
 
-```
+```text
 <type>(<scope>): <short summary>
 
 [optional body]
@@ -158,7 +160,7 @@ Scope is the crate short name, e.g. `errors`, `resilience`, `worker`.
 
 Examples:
 
-```
+```text
 feat(resilience): add sliding-window rate limiter variant
 fix(stream): prevent debounce from emitting stale item on cancel
 docs(worker): document EventKind variants

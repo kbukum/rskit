@@ -137,7 +137,11 @@ fn write_file(dir: &Path, path: &str, content: &str) {
 }
 
 pub fn run_git(dir: &Path, args: &[&str]) -> String {
-    let cmd = ProcessSpec::new("git").args(args.iter().copied()).dir(dir);
+    // Hooks export repository variables; without this, tests would rewrite the hook's repository.
+    let cmd = rskit_git::REPOSITORY_ENV_VARS.iter().fold(
+        ProcessSpec::new("git").args(args.iter().copied()).dir(dir),
+        |cmd, var| cmd.env_remove(*var),
+    );
     let out = run(&cmd, &ProcessConfig::default().with_timeout(None)).expect("failed to run git");
     if !out.success() {
         panic!("git {:?} failed: {}", args, out.stderr);

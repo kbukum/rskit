@@ -1,4 +1,7 @@
-.PHONY: all setup build test test-default test-doc test-python test-affected coverage coverage-changed test-coverage lint fmt fmt-check check check-fast check-facade-features \
+# Git exports repository variables to hooks; a test that inherits GIT_DIR would rewrite that repository.
+unexport $(shell git rev-parse --local-env-vars 2>/dev/null)
+
+.PHONY: all setup hooks lint-repo check-locked check-code build test test-default test-doc test-python test-affected coverage coverage-changed test-coverage lint fmt fmt-check check check-fast check-facade-features \
        doc deny check-l7-edges check-workspace-deps-sync check-topology check-public-api release-plan release-status release-readiness release-coverage \
        release-bump release-tag publish-dry-run release-publish release-sbom depgraphs clean help ci ci-test ci-lint ci-fmt ensure-act structure toven-canary lock
 
@@ -7,6 +10,9 @@ CONTRIB_MANIFEST = contrib/Cargo.toml
 EXAMPLES_MANIFEST = examples/Cargo.toml
 FUZZ_MANIFEST = fuzz/Cargo.toml
 PYTHON ?= python3
+PRE_COMMIT ?= pre-commit
+# Matches the lychee version CI installs for the offline link check.
+LYCHEE_VERSION = 0.24.2
 # Toven binary that runs every gate. Defaults to a `toven` on PATH; point it at
 # a freshly built binary to dogfood a candidate, e.g.
 # `make TOVEN=../toven/target/release/toven check`.
@@ -68,6 +74,7 @@ test-doc:
 test-python:
 	@echo "==> Running Python tooling tests..."
 	@$(PYTHON) -m unittest discover -s scripts/tests -t .
+	@$(PYTHON) .github/hooks/test_guard.py
 	@echo "✓ Python tooling tests passed"
 
 ## Run tests for crates changed against CHANGED_BASE plus their dependents,
@@ -184,7 +191,7 @@ release-status:
 ## unsafe-without-SAFETY, SHA-pinned Actions, required fuzz targets) via the
 ## `readiness` command task, then Toven's native gate (clean tree, registry
 ## idempotency).
-release-readiness: check
+release-readiness: check-code
 	@$(TOVEN) run readiness
 	@$(TOVEN) release readiness
 
@@ -225,7 +232,7 @@ publish-dry-run:
 ## HEAD, then publish each crate to crates.io in dependency order (idempotent).
 ## Does not create commits or tags; CI runs this against the checked-out release
 ## tag. Run after the release-tag phase.
-## Requires: CARGO_REGISTRY_TOKEN
+## Requires: CARGO_REGISTRY_TOKEN (release.yml obtains it through trusted publishing)
 release-publish:
 	@$(TOVEN) release publish --yes
 
@@ -258,8 +265,26 @@ toven-canary:
 ## Fast check: format + lint + build only (no tests) — for rapid iteration
 check-fast: fmt-check lint build
 
-## Run all checks (fmt + structure + lint + build + test + doctest + Python tooling)
-check: fmt-check structure lint build test test-doc test-python
+## Rust and tooling checks: fmt + structure + lint + build + test + doctest + Python tooling
+check-code: fmt-check structure lint build test test-doc test-python
+
+## Everything CI gates locally: lockfiles, repository checks, and code checks
+check: check-locked lint-repo check-code
+
+## Fail when a committed Cargo.lock no longer satisfies its manifests
+check-locked:
+	@set -e; for manifest in $(CORE_MANIFEST) $(CONTRIB_MANIFEST) $(EXAMPLES_MANIFEST); do \
+		cargo metadata --locked --format-version 1 --manifest-path $$manifest >/dev/null; \
+	done
+
+## Markdown, links, workflows, shell, Python, secrets, and agent guard checks
+lint-repo:
+	@$(PRE_COMMIT) run --all-files --hook-stage manual
+
+## Install the git hooks and the pinned link checker they use
+hooks:
+	@command -v lychee >/dev/null 2>&1 || cargo install lychee --version $(LYCHEE_VERSION) --locked
+	@$(PRE_COMMIT) install --install-hooks
 
 ## Lint and test one module group (make check-<group>; see `toven groups`)
 check-%:
@@ -305,6 +330,9 @@ help:
 	@echo "Development:"
 	@echo "  make help                                  Show this help"
 	@echo "  make setup                                Install or verify local tooling"
+	@echo "  make hooks                                Install the git hooks (pre-commit and pre-push)"
+	@echo "  make lint-repo                            Markdown, links, workflows, shell, Python, secrets, agent guard"
+	@echo "  make check-locked                         Verify committed lockfiles"
 	@echo "  make build              [C=] [W=] [G=]     Build"
 	@echo "  make lock               [OFFLINE=1]        Refresh every workspace Cargo.lock (workspace members only)"
 	@echo "  make test               [C=] [W=] [G=] [T=] [PROFILE=]  Run tests with nextest (all features)"
@@ -337,7 +365,7 @@ help:
 	@echo "  make release-sbom                         Generate CycloneDX SBOMs"
 	@echo "  make depgraphs                            Regenerate docs dependency graphs (docs/depgraphs)"
 	@echo "  make check-fast                           fmt + lint + build"
-	@echo "  make check                                fmt + structure + lint + build + test + doctest + Python tests"
+	@echo "  make check                                Lockfiles, repository checks, and all code checks"
 	@echo "  make check-<group>       [JOBS=]           Lint and test one module group (list: toven groups)"
 	@echo "  make clean                                Remove build artifacts"
 	@echo ""

@@ -5,7 +5,6 @@ from __future__ import annotations
 import sys
 import unittest
 
-from . import support  # noqa: F401
 from rskit_tool.process import run_streamed
 
 
@@ -31,7 +30,6 @@ class RunStreamedTests(unittest.TestCase):
 
         self.assertEqual(completed.returncode, 3)
         self.assertIn("boom", completed.stdout)
-
 
     def test_sink_failure_disables_teeing_but_drains_output(self) -> None:
         # A sink that fails mid-stream (e.g. BrokenPipe when a downstream reader

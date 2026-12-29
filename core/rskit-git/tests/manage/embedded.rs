@@ -333,7 +333,11 @@ fn staged_entries_report_conflicted_index_entries() {
     run_git(repo.path(), &["add", "README.md"]);
     run_git(repo.path(), &["commit", "-m", "main change"]);
 
-    let merge = Command::new("git")
+    let mut merge = Command::new("git");
+    for var in rskit_git::REPOSITORY_ENV_VARS {
+        merge.env_remove(var);
+    }
+    let merge = merge
         .args(["merge", "feature"])
         .current_dir(repo.path())
         .output()
@@ -472,16 +476,5 @@ fn repo_relative_key(path: &str) -> std::path::PathBuf {
 }
 
 fn run_git(dir: &Path, args: &[&str]) -> String {
-    let output = Command::new("git")
-        .args(args)
-        .current_dir(dir)
-        .output()
-        .expect("run git");
-    assert!(
-        output.status.success(),
-        "git {args:?} failed: stdout={}, stderr={}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
-    String::from_utf8(output.stdout).expect("git stdout is utf-8")
+    helpers::run_git(dir, args)
 }

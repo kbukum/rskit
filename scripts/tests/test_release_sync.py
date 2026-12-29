@@ -9,7 +9,6 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import mock
 
-from . import support  # noqa: F401
 from rskit_tool.commands import release
 from rskit_tool.errors import ToolError
 
@@ -17,51 +16,37 @@ from rskit_tool.errors import ToolError
 class SetReadmeDependencyVersionsTests(unittest.TestCase):
     def test_rewrites_simple_pin(self) -> None:
         text = 'rskit-errors = "0.2.0-alpha.5"\n'
-        out, changed = release.set_readme_dependency_versions(
-            text, {"rskit-errors": "0.3.0"}
-        )
+        out, changed = release.set_readme_dependency_versions(text, {"rskit-errors": "0.3.0"})
         self.assertTrue(changed)
         self.assertEqual(out, 'rskit-errors = "0.3.0"\n')
 
     def test_rewrites_table_attribute_pin(self) -> None:
         text = 'rskit-suite = { version = "0.2.0-alpha.7", features = ["server"] }\n'
-        out, changed = release.set_readme_dependency_versions(
-            text, {"rskit-suite": "0.3.0"}
-        )
+        out, changed = release.set_readme_dependency_versions(text, {"rskit-suite": "0.3.0"})
         self.assertTrue(changed)
-        self.assertEqual(
-            out, 'rskit-suite = { version = "0.3.0", features = ["server"] }\n'
-        )
+        self.assertEqual(out, 'rskit-suite = { version = "0.3.0", features = ["server"] }\n')
 
     def test_rewrites_column_aligned_pin(self) -> None:
         text = 'rskit-errors     = "0.2.0-alpha.5"\n'
-        out, changed = release.set_readme_dependency_versions(
-            text, {"rskit-errors": "0.3.0"}
-        )
+        out, changed = release.set_readme_dependency_versions(text, {"rskit-errors": "0.3.0"})
         self.assertTrue(changed)
         self.assertEqual(out, 'rskit-errors     = "0.3.0"\n')
 
     def test_leaves_unmapped_crate_untouched(self) -> None:
         text = 'rskit-worker = "0.2.0-alpha.4"\n'
-        out, changed = release.set_readme_dependency_versions(
-            text, {"rskit-errors": "0.3.0"}
-        )
+        out, changed = release.set_readme_dependency_versions(text, {"rskit-errors": "0.3.0"})
         self.assertFalse(changed)
         self.assertEqual(out, text)
 
     def test_is_idempotent_at_resolved_version(self) -> None:
         text = 'rskit-errors = "0.3.0"\n'
-        out, changed = release.set_readme_dependency_versions(
-            text, {"rskit-errors": "0.3.0"}
-        )
+        out, changed = release.set_readme_dependency_versions(text, {"rskit-errors": "0.3.0"})
         self.assertFalse(changed)
         self.assertEqual(out, text)
 
     def test_leaves_prose_untouched(self) -> None:
         text = "We shipped rskit-errors 0.2.0 last week.\n"
-        out, changed = release.set_readme_dependency_versions(
-            text, {"rskit-errors": "0.3.0"}
-        )
+        out, changed = release.set_readme_dependency_versions(text, {"rskit-errors": "0.3.0"})
         self.assertFalse(changed)
         self.assertEqual(out, text)
 
@@ -93,9 +78,7 @@ class SyncReadmeVersionsTests(unittest.TestCase):
             readme.write_text('rskit-errors = "0.1.0"\n', encoding="utf-8")
             unchanged = root / "core" / "rskit-worker"
             unchanged.mkdir(parents=True)
-            (unchanged / "README.md").write_text(
-                'rskit-worker = "0.9.0"\n', encoding="utf-8"
-            )
+            (unchanged / "README.md").write_text('rskit-worker = "0.9.0"\n', encoding="utf-8")
             with mock.patch.object(release, "source_readmes", return_value=[readme]):
                 changed = release.sync_readme_versions({"rskit-errors": "0.2.0"})
             self.assertEqual(changed, [readme])
@@ -117,25 +100,19 @@ class NormalizeVersionMapTests(unittest.TestCase):
 
     def test_prefixed_and_bare_alias_agree(self) -> None:
         self.assertEqual(
-            release.normalize_version_map(
-                {"rust:rskit-suite": "0.2.0-alpha.8", "rskit-suite": "0.2.0-alpha.8"}
-            ),
+            release.normalize_version_map({"rust:rskit-suite": "0.2.0-alpha.8", "rskit-suite": "0.2.0-alpha.8"}),
             {"rskit-suite": "0.2.0-alpha.8"},
         )
 
     def test_ignores_non_rskit_keys(self) -> None:
         self.assertEqual(
-            release.normalize_version_map(
-                {"rust:rskit-suite": "0.2.0-alpha.8", "rust:tokio": "1.0.0"}
-            ),
+            release.normalize_version_map({"rust:rskit-suite": "0.2.0-alpha.8", "rust:tokio": "1.0.0"}),
             {"rskit-suite": "0.2.0-alpha.8"},
         )
 
     def test_conflicting_versions_raise(self) -> None:
         with self.assertRaises(ToolError):
-            release.normalize_version_map(
-                {"rust:rskit-suite": "0.2.0-alpha.8", "rskit-suite": "0.2.0-alpha.7"}
-            )
+            release.normalize_version_map({"rust:rskit-suite": "0.2.0-alpha.8", "rskit-suite": "0.2.0-alpha.7"})
 
     def test_normalized_map_syncs_prefixed_toven_keys(self) -> None:
         """End-to-end: a `rust:`-prefixed Toven map rewrites bare README pins."""

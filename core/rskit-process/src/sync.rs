@@ -10,8 +10,8 @@ use crate::process_group::{group_alive, kill_target};
 use crate::supervisor::{OwnedChild, SyncReap, terminate_and_reap};
 use crate::worker::join_within;
 use crate::{
-    AppError, AppResult, EnvPolicy, ErrorCode, InputPolicy, LifecyclePolicy, OutputPolicy,
-    ProcessConfig, ProcessIo, ProcessResult, ProcessSpec, ProcessSupervisor, RegistrationGuard,
+    AppError, AppResult, ErrorCode, InputPolicy, LifecyclePolicy, OutputPolicy, ProcessConfig,
+    ProcessIo, ProcessResult, ProcessSpec, ProcessSupervisor, RegistrationGuard,
     command::spawn_error,
 };
 
@@ -91,12 +91,7 @@ fn run_blocking(
         cmd.current_dir(dir);
     }
 
-    if matches!(spec.env_policy, EnvPolicy::Empty) {
-        cmd.env_clear();
-    }
-    for (key, value) in &spec.env {
-        cmd.env(key, value);
-    }
+    spec.apply_environment(&mut cmd);
 
     if config.lifecycle.isolate_process_group {
         crate::process_group::isolate(&mut cmd);
