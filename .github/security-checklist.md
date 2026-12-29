@@ -14,6 +14,7 @@ rskit is a library: callers own deployment, so these items cover what the crates
 | SQL identifiers are validated and values bound | `rejects_unsafe_column_identifiers`, `tenant_value_is_bound_data_not_identifier` (`rskit-database`) |
 | Root-confined paths cannot escape | `rejects_existing_paths_outside_root` (`rskit-fs` path tests) |
 | Archive extraction rejects traversal and symlinks | `extract_tar_gz_rejects_a_traversal_member` and the symlink cases (`rskit-fs` archive tests) |
+| Archive extraction drops setuid, setgid, and shared write bits | `extraction_drops_special_and_shared_write_bits` (`rskit-fs`) |
 
 ## Authentication, authorization, and secrets
 

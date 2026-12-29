@@ -35,6 +35,7 @@ Notable changes, following [Keep a Changelog](https://keepachangelog.com/en/1.1.
 
 ### Security
 
+- **Breaking (fs)**: archive extraction no longer restores setuid, setgid, sticky, or group/world write bits from untrusted archives.
 - **Breaking (media-ffmpeg)**: every string placed in a filtergraph is escaped for both parsing levels, closing filter injection that bypassed `path_root`. Invalid colors and parameter types are errors, LUT and HLS segment paths are confined, RTMP outputs require an `rtmp(s)://` URL, and unknown filter names or arbitrary `OutputConfig::extra` options require `Config::with_raw_passthrough`.
 - **Breaking (git)**: `GitCli` rejects revisions, refs, remotes, refspecs, and config keys that are empty or start with `-`, which git would parse as options (`GitError::InvalidOperand`). The `extra_args` passthrough on every options type is removed.
 - Releases publish to crates.io through trusted publishing from the protected `release` environment; no long-lived registry token is used.
