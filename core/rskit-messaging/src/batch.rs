@@ -4,10 +4,14 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use rskit_errors::{AppError, AppResult, ErrorCode};
-use rskit_stream::SpawnedTask;
+use tokio::sync::{mpsc, oneshot};
+use tokio::time::{Instant, MissedTickBehavior};
 
 use crate::message::Message;
 use crate::traits::MessageProducer;
+
+/// Upper bound on queued calls; senders wait beyond it.
+const MAX_PENDING_COMMANDS: usize = 1024;
 
 /// Configuration for [`BatchProducer`].
 #[derive(Debug, Clone)]
@@ -49,107 +53,158 @@ impl BatchConfig {
     }
 }
 
-/// A producer that buffers messages and flushes them in batches.
+/// A producer that buffers messages and sends them in batches.
 ///
 /// Flushing occurs when:
 /// - The buffer reaches [`BatchConfig::max_size`] messages.
 /// - The [`BatchConfig::max_wait`] interval elapses.
 /// - [`BatchProducer::flush`] or [`BatchProducer::close`] is called.
 ///
-/// A background tokio task handles periodic flushing.
+/// A single background task owns the buffer, so batches keep send order. A batch that fails to send stays buffered and is retried; delivery is therefore at-least-once. While a full buffer cannot be flushed, [`BatchProducer::send`] returns the flush error. Dropping the producer attempts a final flush.
 pub struct BatchProducer<T: Send + Sync + Clone + 'static> {
-    producer: Arc<dyn MessageProducer<T>>,
-    config: BatchConfig,
-    buffer: Arc<tokio::sync::Mutex<Vec<Message<T>>>>,
-    flush_task: Arc<tokio::sync::Mutex<Option<SpawnedTask>>>,
+    commands: mpsc::Sender<Command<T>>,
+}
+
+type Reply = oneshot::Sender<AppResult<()>>;
+
+enum Command<T> {
+    Send(Message<T>, Reply),
+    Flush(Reply),
+    Close(Reply),
 }
 
 impl<T: Send + Sync + Clone + 'static> BatchProducer<T> {
-    /// Create a new batch producer.
-    ///
-    /// Spawns a background task that periodically flushes buffered messages according to `config.max_wait`.
+    /// Create a new batch producer and spawn the task that owns its buffer.
     ///
     /// # Errors
     ///
     /// Returns [`ErrorCode::InvalidInput`] when [`BatchConfig::max_size`] is zero
     /// or [`BatchConfig::max_wait`] is zero.
+    #[allow(clippy::needless_pass_by_value)]
     pub fn new(
         producer: Arc<dyn MessageProducer<T>>,
         _topic: String,
         config: BatchConfig,
     ) -> AppResult<Self> {
         config.validate()?;
-        let buffer: Arc<tokio::sync::Mutex<Vec<Message<T>>>> =
-            Arc::new(tokio::sync::Mutex::new(Vec::new()));
+        let BatchConfig {
+            max_size, max_wait, ..
+        } = config;
+        let (commands, receiver) = mpsc::channel(max_size.min(MAX_PENDING_COMMANDS));
+        let actor = Actor {
+            producer,
+            buffer: Vec::new(),
+            max_size,
+            closing: false,
+        };
+        tokio::spawn(actor.run(receiver, max_wait));
+        Ok(Self { commands })
+    }
 
-        let flush_buffer = buffer.clone();
-        let flush_producer = producer.clone();
-        let max_wait = config.max_wait;
+    /// Buffer a message, flushing if `max_size` is reached.
+    ///
+    /// `Ok` means the message was accepted and will be retried until it is sent.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the producer is closed, or when the buffer is full and cannot be flushed.
+    pub async fn send(&self, msg: Message<T>) -> AppResult<()> {
+        self.request(|reply| Command::Send(msg, reply))
+            .await
+            .unwrap_or_else(|| Err(closed()))
+    }
 
-        let task = SpawnedTask::spawn(move |cancel| async move {
-            let mut interval = tokio::time::interval(max_wait);
-            // Consume the immediate first tick.
-            interval.tick().await;
-            loop {
-                tokio::select! {
-                    () = cancel.cancelled() => break,
-                    _ = interval.tick() => {
-                        let msgs = {
-                            let mut buf = flush_buffer.lock().await;
-                            std::mem::take(&mut *buf)
-                        };
-                        if !msgs.is_empty()
-                            && let Err(e) = flush_producer.send_batch(msgs).await {
-                                ::tracing::error!(error = %e, "batch periodic flush failed");
-                            }
+    /// Flush all buffered messages to the underlying producer. Messages stay buffered if it fails.
+    pub async fn flush(&self) -> AppResult<()> {
+        self.request(Command::Flush).await.unwrap_or(Ok(()))
+    }
+
+    /// Stop accepting messages and flush the rest.
+    ///
+    /// # Errors
+    ///
+    /// Returns the flush error and keeps the undelivered messages; call `close` again to retry.
+    pub async fn close(&self) -> AppResult<()> {
+        self.request(Command::Close).await.unwrap_or(Ok(()))
+    }
+
+    /// `None` when the task has already exited after a successful close.
+    async fn request(&self, command: impl FnOnce(Reply) -> Command<T>) -> Option<AppResult<()>> {
+        let (reply, response) = oneshot::channel();
+        self.commands.send(command(reply)).await.ok()?;
+        response.await.ok()
+    }
+}
+
+fn closed() -> AppError {
+    AppError::new(ErrorCode::Conflict, "batch producer is closed")
+}
+
+struct Actor<T: Send + Sync + Clone + 'static> {
+    producer: Arc<dyn MessageProducer<T>>,
+    buffer: Vec<Message<T>>,
+    max_size: usize,
+    closing: bool,
+}
+
+impl<T: Send + Sync + Clone + 'static> Actor<T> {
+    async fn run(mut self, mut commands: mpsc::Receiver<Command<T>>, max_wait: Duration) {
+        let mut interval = tokio::time::interval_at(Instant::now() + max_wait, max_wait);
+        interval.set_missed_tick_behavior(MissedTickBehavior::Delay);
+        loop {
+            tokio::select! {
+                command = commands.recv() => match command {
+                    Some(Command::Send(msg, reply)) => {
+                        let _ = reply.send(self.accept(msg).await);
+                    }
+                    Some(Command::Flush(reply)) => {
+                        let _ = reply.send(self.flush().await);
+                    }
+                    Some(Command::Close(reply)) => {
+                        self.closing = true;
+                        let result = self.flush().await;
+                        let flushed = result.is_ok();
+                        let _ = reply.send(result);
+                        if flushed {
+                            return;
+                        }
+                    }
+                    None => break,
+                },
+                _ = interval.tick() => {
+                    if let Err(error) = self.flush().await {
+                        ::tracing::warn!(%error, pending = self.buffer.len(), "batch flush failed; will retry");
                     }
                 }
             }
-        });
-
-        Ok(Self {
-            producer,
-            config,
-            buffer,
-            flush_task: Arc::new(tokio::sync::Mutex::new(Some(task))),
-        })
+        }
+        if let Err(error) = self.flush().await {
+            ::tracing::error!(%error, lost = self.buffer.len(), "batch producer dropped with undelivered messages");
+        }
     }
 
-    /// Buffer a message, flushing immediately if `max_size` is reached.
-    pub async fn send(&self, msg: Message<T>) -> AppResult<()> {
-        let should_flush = {
-            let mut buf = self.buffer.lock().await;
-            buf.push(msg);
-            buf.len() >= self.config.max_size
-        };
-        if should_flush {
+    async fn accept(&mut self, msg: Message<T>) -> AppResult<()> {
+        if self.closing {
+            return Err(closed());
+        }
+        if self.buffer.len() >= self.max_size {
             self.flush().await?;
         }
-        Ok(())
-    }
-
-    /// Flush all buffered messages to the underlying producer.
-    pub async fn flush(&self) -> AppResult<()> {
-        let msgs = {
-            let mut buf = self.buffer.lock().await;
-            std::mem::take(&mut *buf)
-        };
-        if !msgs.is_empty() {
-            self.producer.send_batch(msgs).await?;
+        self.buffer.push(msg);
+        if self.buffer.len() >= self.max_size
+            && let Err(error) = self.flush().await
+        {
+            ::tracing::warn!(%error, pending = self.buffer.len(), "batch flush failed; will retry");
         }
         Ok(())
     }
 
-    /// Flush remaining messages and shut down the background flush task.
-    pub async fn close(&self) -> AppResult<()> {
-        self.flush().await?;
-        let task = {
-            let mut t = self.flush_task.lock().await;
-            t.take()
-        };
-        if let Some(task) = task {
-            task.shutdown(Duration::from_secs(10)).await;
+    async fn flush(&mut self) -> AppResult<()> {
+        if self.buffer.is_empty() {
+            return Ok(());
         }
+        self.producer.send_batch(self.buffer.clone()).await?;
+        self.buffer.clear();
         Ok(())
     }
 }
@@ -186,6 +241,127 @@ mod tests {
         async fn flush(&self, _timeout: Duration) -> AppResult<()> {
             Ok(())
         }
+    }
+
+    type Sent = Arc<tokio::sync::Mutex<Vec<Message<String>>>>;
+
+    /// Producer whose first `failures` batches fail.
+    struct FlakyProducer {
+        failures: std::sync::atomic::AtomicUsize,
+        sent: Sent,
+    }
+
+    impl FlakyProducer {
+        fn failing(times: usize) -> (Arc<Self>, Sent) {
+            let sent = Sent::default();
+            let producer = Self {
+                failures: std::sync::atomic::AtomicUsize::new(times),
+                sent: sent.clone(),
+            };
+            (Arc::new(producer), sent)
+        }
+    }
+
+    #[async_trait]
+    impl MessageProducer<String> for FlakyProducer {
+        async fn send(&self, msg: Message<String>) -> AppResult<()> {
+            self.send_batch(vec![msg]).await
+        }
+
+        async fn send_batch(&self, msgs: Vec<Message<String>>) -> AppResult<()> {
+            use std::sync::atomic::Ordering;
+            if self
+                .failures
+                .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
+                .is_ok()
+            {
+                return Err(AppError::service_unavailable("broker"));
+            }
+            self.sent.lock().await.extend(msgs);
+            Ok(())
+        }
+
+        async fn flush(&self, _timeout: Duration) -> AppResult<()> {
+            Ok(())
+        }
+    }
+
+    fn batch_of(producer: Arc<FlakyProducer>, max_size: usize) -> BatchProducer<String> {
+        BatchProducer::new(
+            producer,
+            "topic".to_string(),
+            BatchConfig {
+                max_size,
+                max_wait: Duration::from_secs(1),
+                max_bytes: None,
+            },
+        )
+        .unwrap()
+    }
+
+    async fn payloads(sent: &tokio::sync::Mutex<Vec<Message<String>>>) -> Vec<String> {
+        sent.lock()
+            .await
+            .iter()
+            .map(|m| m.payload.clone())
+            .collect()
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn failed_periodic_flush_is_retried_in_order() {
+        let (producer, sent) = FlakyProducer::failing(1);
+        let batch = batch_of(producer, 10);
+        batch
+            .send(Message::new("topic", "a".to_string()))
+            .await
+            .unwrap();
+
+        tokio::time::sleep(Duration::from_millis(1500)).await;
+        batch
+            .send(Message::new("topic", "b".to_string()))
+            .await
+            .unwrap();
+        tokio::time::sleep(Duration::from_secs(1)).await;
+
+        assert_eq!(payloads(&sent).await, ["a", "b"]);
+        batch.close().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn failed_close_keeps_messages_and_refuses_new_ones() {
+        let (producer, sent) = FlakyProducer::failing(1);
+        let batch = batch_of(producer, 10);
+        batch
+            .send(Message::new("topic", "a".to_string()))
+            .await
+            .unwrap();
+
+        batch.close().await.unwrap_err();
+        batch
+            .send(Message::new("topic", "late".to_string()))
+            .await
+            .unwrap_err();
+        batch.close().await.unwrap();
+
+        assert_eq!(payloads(&sent).await, ["a"]);
+    }
+
+    #[tokio::test]
+    async fn full_buffer_rejects_sends_while_flushing_fails() {
+        let (producer, sent) = FlakyProducer::failing(2);
+        let batch = batch_of(producer, 1);
+        batch
+            .send(Message::new("topic", "a".to_string()))
+            .await
+            .unwrap();
+
+        batch
+            .send(Message::new("topic", "b".to_string()))
+            .await
+            .unwrap_err();
+        batch.flush().await.unwrap();
+
+        assert_eq!(payloads(&sent).await, ["a"]);
     }
 
     #[tokio::test]
