@@ -28,6 +28,7 @@ rskit is a library: callers own deployment, so these items cover what the crates
 | Deny rules fail closed on missing attributes and malformed rules are rejected | `deny_policies_fail_closed_when_an_attribute_is_missing`, `malformed_policies_and_permissions_are_rejected` (`rskit-authz`) |
 | Sensitive tool predicates fail closed | `deny_on_sensitive_uses_real_regex_and_fails_closed_on_type_mismatch`, `register_rejects_malformed_sensitive_predicates` (`rskit-tool`) |
 | API key rotation never extends a key's lifetime | `expiry_ends_a_key_even_inside_its_grace_period` (`rskit-auth`) |
+| Redis and Consul use TLS unless plaintext is explicit | `default_connections_start_a_tls_handshake` (`rskit-cache-redis`), `consul_connects_with_tls_by_default` (`rskit-discovery`) |
 | Ciphertext does not open with another key | `test_decrypt_with_wrong_key_fails` (`rskit-encryption`) |
 | Sensitive fields are masked in logs and HTTP debug output | `rskit-logging` masking tests; `body_accessors_and_debug_do_not_expose_body_contents` (`rskit-httpclient`) |
 

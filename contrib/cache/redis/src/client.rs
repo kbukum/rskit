@@ -26,12 +26,18 @@ impl RedisClient {
                 "redis operation_timeout must be greater than zero",
             ));
         }
-        let client = redis::Client::open(config.connection_url()).map_err(|e| {
-            AppError::new(ErrorCode::ConnectionFailed, "invalid redis connection URL").with_cause(e)
-        })?;
+        let client = config.client()?;
+        // The client library defaults (1s connect, 500ms response) would override the configured bounds. Commands are bounded by `with_op_timeout`, so the manager's response timeout only reclaims stalled connections.
+        let manager_config = redis::aio::ConnectionManagerConfig::new()
+            .set_connection_timeout(Some(config.connect_timeout))
+            .set_response_timeout(Some(
+                config
+                    .operation_timeout
+                    .saturating_add(Duration::from_secs(1)),
+            ));
         let manager = timeout(
             config.connect_timeout,
-            redis::aio::ConnectionManager::new(client),
+            redis::aio::ConnectionManager::new_with_config(client, manager_config),
         )
         .await
         .map_err(|_| {

@@ -5,6 +5,7 @@
 use std::collections::HashMap;
 
 use rskit_errors::{AppError, AppResult};
+use rskit_security::TlsConfig;
 use rskit_util::time::parse_duration;
 use serde::Deserialize;
 
@@ -19,8 +20,10 @@ pub struct DiscoveryConfig {
     /// Provider address (e.g. `"localhost:8500"` for Consul). Generic —
     /// every remote provider needs an address.
     pub addr: String,
-    /// URI scheme for the provider connection (`"http"`, `"https"`).
+    /// URI scheme for the provider connection: `"https"` (default) or `"http"`, which is unencrypted.
     pub scheme: String,
+    /// TLS trust and client identity for `https` providers.
+    pub tls: TlsConfig,
     /// Auth token for the discovery provider.
     pub token: String,
     /// Self-registration settings.
@@ -47,7 +50,8 @@ impl Default for DiscoveryConfig {
             enabled: false,
             provider: "static".to_string(),
             addr: String::new(),
-            scheme: "http".to_string(),
+            scheme: "https".to_string(),
+            tls: TlsConfig::default(),
             token: String::new(),
             registration: RegistrationConfig::default(),
             health: HealthConfig::default(),
@@ -66,7 +70,7 @@ impl DiscoveryConfig {
             self.provider = "static".to_string();
         }
         if self.scheme.is_empty() {
-            self.scheme = "http".to_string();
+            self.scheme = "https".to_string();
         }
         self.registration.apply_defaults();
         self.health.apply_defaults();
@@ -306,7 +310,7 @@ mod tests {
 
         assert!(!cfg.enabled);
         assert_eq!(cfg.provider, "static");
-        assert_eq!(cfg.scheme, "http");
+        assert_eq!(cfg.scheme, "https");
         assert_eq!(cfg.cache_ttl, "30s");
         assert!(cfg.services.is_empty());
         assert!(cfg.static_endpoints.is_empty());
@@ -337,7 +341,7 @@ mod tests {
         cfg.apply_defaults();
 
         assert_eq!(cfg.provider, "static");
-        assert_eq!(cfg.scheme, "http");
+        assert_eq!(cfg.scheme, "https");
         assert_eq!(cfg.registration.service_id, "svc");
         assert_eq!(cfg.registration.max_retries, 3);
         assert_eq!(cfg.registration.retry_interval, "2s");

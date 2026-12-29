@@ -172,37 +172,84 @@ fn config_rejects_addr_combined_with_host_or_port() {
 }
 
 #[test]
+fn config_round_trips_ipv6_addresses() {
+    let config: Config = serde_json::from_str(r#"{"addr":"[::1]:6380"}"#).unwrap();
+    assert_eq!(config.host, "::1");
+    assert_eq!(serde_json::to_value(&config).unwrap()["addr"], "[::1]:6380");
+}
+
+#[test]
 fn config_rejects_malformed_addr() {
     assert!(serde_json::from_str::<Config>(r#"{"addr":"no-port"}"#).is_err());
     assert!(serde_json::from_str::<Config>(r#"{"addr":"host:notaport"}"#).is_err());
 }
 
 #[test]
-fn connection_url_uses_auth_when_password_is_set() {
+fn client_uses_tls_by_default_and_keeps_passwords_intact() {
     let config = Config {
         host: "redis.example.test".to_owned(),
         port: 6380,
-        password: Some(SecretString::new("secret")),
+        password: Some(SecretString::new("p@ss/w#rd")),
         database: 2,
         ..Config::default()
     };
 
-    assert_eq!(
-        config.connection_url(),
-        "redis://:secret@redis.example.test:6380/2"
-    );
+    let client = config.client().unwrap();
+    let info = client.get_connection_info();
+
+    assert!(matches!(
+        info.addr(),
+        redis::ConnectionAddr::TcpTls {
+            insecure: false,
+            ..
+        }
+    ));
+    assert_eq!(info.redis_settings().password(), Some("p@ss/w#rd"));
+    assert_eq!(info.redis_settings().db(), 2);
 }
 
 #[test]
-fn connection_url_omits_auth_without_password() {
+fn insecure_and_tls_settings_are_validated() {
+    let insecure: Config = serde_json::from_str(r#"{"insecure":true}"#).unwrap();
+    assert!(matches!(
+        insecure.client().unwrap().get_connection_info().addr(),
+        redis::ConnectionAddr::Tcp(..)
+    ));
+
+    for json in [
+        r#"{"insecure":true,"tls":{"ca_file":"ca.pem"}}"#,
+        r#"{"tls":{"skip_verify":true}}"#,
+        r#"{"tls":{"cert_file":"client.pem"}}"#,
+        r#"{"tls":{"ca_file":"/nonexistent/ca.pem"}}"#,
+    ] {
+        let config: Config = serde_json::from_str(json).unwrap();
+        let error = config.client().unwrap_err();
+        assert_eq!(error.code(), ErrorCode::InvalidInput, "{json}");
+    }
+}
+
+#[tokio::test]
+async fn default_connections_start_a_tls_handshake() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let config = Config {
-        host: "redis.example.test".to_owned(),
-        port: 6380,
-        database: 2,
+        port: listener.local_addr().unwrap().port(),
         ..Config::default()
     };
+    let client = tokio::spawn(RedisClient::new(config));
 
-    assert_eq!(config.connection_url(), "redis://redis.example.test:6380/2");
+    let first_byte = tokio::time::timeout(Duration::from_secs(20), async {
+        let (mut stream, _) = listener.accept().await.unwrap();
+        let mut byte = [0_u8; 1];
+        tokio::io::AsyncReadExt::read_exact(&mut stream, &mut byte)
+            .await
+            .unwrap();
+        byte[0]
+    })
+    .await
+    .expect("client never connected");
+    client.abort();
+
+    assert_eq!(first_byte, 0x16, "expected a TLS ClientHello");
 }
 
 #[test]
@@ -300,7 +347,7 @@ async fn invalid_connection_url_is_rejected_before_connecting() {
 
     let err = RedisClient::new(config).await.err().unwrap();
 
-    assert_eq!(err.code(), ErrorCode::ConnectionFailed);
+    assert_eq!(err.code(), ErrorCode::InvalidInput);
     assert!(err.cause().is_some());
 }
 
@@ -327,6 +374,7 @@ async fn cache_operations_use_prefixed_keys_against_redis_protocol() {
     let client = RedisClient::new(Config {
         port: server.port,
         key_prefix: Some("svc".to_string()),
+        insecure: true,
         ..Config::default()
     })
     .await
@@ -349,6 +397,7 @@ async fn cache_set_accepts_positive_ttl_and_rejects_zero_ttl() {
     let server = FakeRedis::start().await;
     let client = RedisClient::new(Config {
         port: server.port,
+        insecure: true,
         ..Config::default()
     })
     .await
@@ -390,6 +439,39 @@ async fn factory_uses_cache_prefix_when_adapter_prefix_is_absent() {
 
 /// A fake Redis that completes the connection handshake but never answers data commands,
 /// used to prove the per-operation timeout fires instead of hanging forever.
+#[tokio::test]
+async fn slow_connection_setup_is_bounded_by_connect_timeout() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let server = tokio::spawn(async move {
+        loop {
+            let Ok((stream, _)) = listener.accept().await else {
+                break;
+            };
+            tokio::spawn(async move {
+                let (read, mut write) = stream.into_split();
+                let mut reader = BufReader::new(read);
+                while read_resp_array(&mut reader).await.is_some() {
+                    tokio::time::sleep(Duration::from_millis(1200)).await;
+                    let _ = write.write_all(b"+OK\r\n").await;
+                }
+            });
+        }
+    });
+
+    let client = RedisClient::new(Config {
+        port,
+        password: Some(SecretString::new("secret")),
+        connect_timeout: Duration::from_secs(10),
+        insecure: true,
+        ..Config::default()
+    })
+    .await;
+
+    server.abort();
+    client.expect("configured connect_timeout must apply, not the client library default");
+}
+
 struct StallingRedis {
     port: u16,
     task: JoinHandle<()>,
@@ -436,6 +518,7 @@ async fn operation_timeout_fires_when_server_never_replies() {
     let client = RedisClient::new(Config {
         port: server.port,
         operation_timeout: Duration::from_millis(50),
+        insecure: true,
         ..Config::default()
     })
     .await

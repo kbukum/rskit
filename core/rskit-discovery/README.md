@@ -42,7 +42,7 @@ async fn example() {
 
 ## Consul transport behavior
 
-The optional Consul backend builds on `rskit-httpclient`. Consul requests use a bounded timeout that exceeds the blocking-query wait interval, do not follow redirects, and allow-list only the configured Consul host.
+The optional Consul backend builds on `rskit-httpclient` and connects over HTTPS, verified against the system trust store or `discovery.tls.ca_file`. Set `scheme = "http"` only for a trusted local agent, because the ACL token is then sent in clear text. Requests use a bounded timeout that exceeds the blocking-query wait interval, do not follow redirects, and allow-list only the configured Consul host.
 
 ## See Also
 
