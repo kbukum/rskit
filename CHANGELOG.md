@@ -35,7 +35,7 @@ Notable changes, following [Keep a Changelog](https://keepachangelog.com/en/1.1.
 
 ### Security
 
-- **Breaking (cache-redis, discovery)**: Redis and Consul connect over verified TLS by default. Use `insecure = true` (Redis) or `scheme = "http"` (discovery) for plaintext. `ConsulDiscovery::new` now takes `&DiscoveryConfig`, which gains `tls`, and Redis passwords are no longer interpolated into a connection URL.
+- **Breaking (cache-redis, discovery)**: Redis and Consul connect over verified TLS by default. Use `insecure = true` (Redis) or `scheme = "http"` (discovery) for plaintext. `ConsulDiscovery::new` now takes `&DiscoveryConfig`, which gains `tls`, and Redis passwords are no longer interpolated into a connection URL. Redis connection setup now honors `connect_timeout` instead of the client library's 1s/500ms defaults.
 - **Breaking (tool)**: sensitive-invocation regexes use real regular expressions with search semantics (anchor with `^…$` for a full match), values of the wrong type or arrays count as sensitive, and `Registry::register` rejects malformed predicates.
 - **Breaking (skill)**: `WarnOnlyVerifier` no longer reports signed manifests as `Verified`; it warns because no signature is checked.
 - **Breaking (authz)**: deny policies now apply when a referenced attribute is missing, and `Engine::new` rejects malformed conditions and policies without actions or resources.

@@ -439,6 +439,39 @@ async fn factory_uses_cache_prefix_when_adapter_prefix_is_absent() {
 
 /// A fake Redis that completes the connection handshake but never answers data commands,
 /// used to prove the per-operation timeout fires instead of hanging forever.
+#[tokio::test]
+async fn slow_connection_setup_is_bounded_by_connect_timeout() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let server = tokio::spawn(async move {
+        loop {
+            let Ok((stream, _)) = listener.accept().await else {
+                break;
+            };
+            tokio::spawn(async move {
+                let (read, mut write) = stream.into_split();
+                let mut reader = BufReader::new(read);
+                while read_resp_array(&mut reader).await.is_some() {
+                    tokio::time::sleep(Duration::from_millis(1200)).await;
+                    let _ = write.write_all(b"+OK\r\n").await;
+                }
+            });
+        }
+    });
+
+    let client = RedisClient::new(Config {
+        port,
+        password: Some(SecretString::new("secret")),
+        connect_timeout: Duration::from_secs(10),
+        insecure: true,
+        ..Config::default()
+    })
+    .await;
+
+    server.abort();
+    client.expect("configured connect_timeout must apply, not the client library default");
+}
+
 struct StallingRedis {
     port: u16,
     task: JoinHandle<()>,
