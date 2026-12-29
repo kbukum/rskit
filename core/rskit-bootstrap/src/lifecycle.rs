@@ -100,13 +100,63 @@ pub(crate) fn record_stop_error(stop_error: &mut Option<AppError>, error: AppErr
     }
 }
 
-pub(crate) async fn wait_for_signal(token: CancellationToken) {
-    tokio::select! {
-        _ = tokio::signal::ctrl_c() => {
-            tracing::info!("received SIGINT");
+/// Termination signals a running app treats as a shutdown request: `SIGINT`, plus `SIGTERM` on Unix.
+pub(crate) struct ShutdownSignals {
+    #[cfg(unix)]
+    interrupt: tokio::signal::unix::Signal,
+    #[cfg(unix)]
+    terminate: tokio::signal::unix::Signal,
+    #[cfg(windows)]
+    interrupt: tokio::signal::windows::CtrlC,
+}
+
+impl ShutdownSignals {
+    /// Install the handlers up front, so a signal arriving during startup is not lost.
+    pub(crate) fn install() -> AppResult<Self> {
+        let failed = |error: std::io::Error| {
+            AppError::new(ErrorCode::Internal, "failed to install signal handlers")
+                .with_cause(error)
+        };
+        Ok(Self {
+            #[cfg(unix)]
+            interrupt: tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt())
+                .map_err(failed)?,
+            #[cfg(unix)]
+            terminate: tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+                .map_err(failed)?,
+            #[cfg(windows)]
+            interrupt: tokio::signal::windows::ctrl_c().map_err(failed)?,
+        })
+    }
+
+    async fn recv(&mut self) -> &'static str {
+        #[cfg(unix)]
+        tokio::select! {
+            _ = self.interrupt.recv() => "SIGINT",
+            _ = self.terminate.recv() => "SIGTERM",
         }
-        _ = token.cancelled() => {
-            tracing::info!("shutdown token cancelled");
+        #[cfg(windows)]
+        {
+            self.interrupt.recv().await;
+            "Ctrl+C"
+        }
+    }
+}
+
+/// Drive `lifecycle` to completion, cancelling `token` when a shutdown signal arrives.
+pub(crate) async fn cancel_on_signal<T>(
+    mut signals: ShutdownSignals,
+    token: CancellationToken,
+    lifecycle: impl std::future::Future<Output = T>,
+) -> T {
+    tokio::pin!(lifecycle);
+    loop {
+        tokio::select! {
+            output = &mut lifecycle => return output,
+            signal = signals.recv() => {
+                tracing::info!(signal, "shutdown requested");
+                token.cancel();
+            }
         }
     }
 }

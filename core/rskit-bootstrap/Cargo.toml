@@ -33,7 +33,7 @@ rskit-hook = { workspace = true }
 rskit-provider = { workspace = true }
 
 [dev-dependencies]
-tokio        = { workspace = true, features = ["full"] }
+tokio        = { workspace = true, features = ["full", "test-util"] }
 async-trait  = { workspace = true }
 validator    = { workspace = true }
 parking_lot  = { workspace = true }

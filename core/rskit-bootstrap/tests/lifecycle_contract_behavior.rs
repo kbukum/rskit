@@ -255,6 +255,60 @@ async fn unhealthy_component_rolls_back_startup_and_runs_stop_hooks() {
     assert_eq!(before_stop.load(Ordering::SeqCst), 1);
 }
 
+#[tokio::test(start_paused = true)]
+async fn run_task_lets_the_task_drain_after_shutdown_is_requested() {
+    let app = AppBuilder::new(TestConfig::default()).build().unwrap();
+    let token = app.shutdown_token();
+    let drained = Arc::new(AtomicUsize::new(0));
+    let counter = Arc::clone(&drained);
+
+    app.run_task(move |_cfg, cancel| async move {
+        token.cancel();
+        cancel.cancelled().await;
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        counter.fetch_add(1, Ordering::SeqCst);
+        Ok(())
+    })
+    .await
+    .unwrap();
+
+    assert_eq!(drained.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn run_task_reports_a_task_that_ignores_shutdown() {
+    let app = AppBuilder::new(TestConfig::default())
+        .with_graceful_timeout(Duration::from_secs(5))
+        .build()
+        .unwrap();
+    let token = app.shutdown_token();
+
+    let error = app
+        .run_task(move |_cfg, _cancel| async move {
+            token.cancel();
+            std::future::pending::<AppResult<()>>().await
+        })
+        .await
+        .unwrap_err();
+
+    assert_eq!(error.code(), ErrorCode::Timeout);
+}
+
+#[tokio::test]
+async fn stop_cancels_the_shutdown_token() {
+    let app = AppBuilder::new(TestConfig::default())
+        .build()
+        .unwrap()
+        .start()
+        .await
+        .unwrap();
+    let token = app.shutdown_token();
+
+    app.stop().await.unwrap();
+
+    assert!(token.is_cancelled());
+}
+
 #[test]
 fn lifecycle_event_metadata_is_stable() {
     assert_eq!(
