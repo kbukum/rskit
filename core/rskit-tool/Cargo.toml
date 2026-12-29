@@ -46,5 +46,8 @@ rskit-observability = { workspace = true }
 rskit-schema = { workspace = true }
 rskit-errors = { workspace = true }
 
+[dev-dependencies]
+tokio          = { workspace = true, features = ["test-util"] }
+
 [lints]
 workspace = true

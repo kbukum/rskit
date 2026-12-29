@@ -6,7 +6,9 @@ use rskit_component::{Component, Health};
 use rskit_errors::{AppError, AppResult, ErrorCode};
 use rskit_observability::set_span_attribute;
 use std::collections::HashMap;
+use std::future::Future;
 use std::sync::Arc;
+use tokio::task::{JoinError, JoinSet};
 use tracing::Instrument;
 
 use crate::callable::Callable;
@@ -23,7 +25,7 @@ use crate::result::ToolResult;
 pub struct BatchOptions {
     /// Maximum number of concurrent calls. Values below 1 are treated as 1.
     pub concurrency: usize,
-    /// Stop scheduling calls after the first error.
+    /// On the first error, start no more calls and abort those in flight.
     pub fail_fast: bool,
 }
 
@@ -36,6 +38,42 @@ impl Default for BatchOptions {
     }
 }
 
+/// The sensitivity and approval stages shared by every dispatch.
+#[derive(Clone, Default)]
+struct Hitl {
+    sensitivity: Option<Arc<dyn SensitivityEvaluator>>,
+    approval: Option<Arc<dyn HumanApproval>>,
+}
+
+impl Hitl {
+    async fn check(&self, tool: &dyn Callable, ctx: &Context, input: &ToolInput) -> AppResult<()> {
+        let Some(evaluator) = &self.sensitivity else {
+            return Ok(());
+        };
+        let definition = tool.definition();
+        let call = ToolCall {
+            name: definition.name.clone(),
+            input: input.clone(),
+        };
+        match evaluator.evaluate(ctx, &call, &definition.envelope).await? {
+            Decision::Allow => Ok(()),
+            Decision::Deny(reason) => Err(denied_error(reason)),
+            Decision::RequireApproval(reason) => match &self.approval {
+                Some(approver) => {
+                    if approver.approve(ctx, &call, &reason).await? {
+                        Ok(())
+                    } else {
+                        Err(denied_error(format!("human approval rejected: {reason}")))
+                    }
+                }
+                None => Err(denied_error(format!(
+                    "approval required but no approver configured: {reason}"
+                ))),
+            },
+        }
+    }
+}
+
 /// Thread-safe registry of callable tools.
 ///
 /// Optionally wires the HITL stages (per locked decision D10):
@@ -44,8 +82,7 @@ impl Default for BatchOptions {
 /// this preserves module layering.
 pub struct Registry {
     tools: RwLock<HashMap<String, Arc<dyn Callable>>>,
-    sensitivity: Option<Arc<dyn SensitivityEvaluator>>,
-    approval: Option<Arc<dyn HumanApproval>>,
+    hitl: Hitl,
 }
 
 impl Registry {
@@ -54,22 +91,21 @@ impl Registry {
     pub fn new() -> Self {
         Self {
             tools: RwLock::new(HashMap::new()),
-            sensitivity: None,
-            approval: None,
+            hitl: Hitl::default(),
         }
     }
 
     /// Inject a sensitivity evaluator. When unset, no sensitivity checks run.
     #[must_use]
     pub fn with_sensitivity_evaluator(mut self, evaluator: Arc<dyn SensitivityEvaluator>) -> Self {
-        self.sensitivity = Some(evaluator);
+        self.hitl.sensitivity = Some(evaluator);
         self
     }
 
     /// Inject a human-approval gate. When unset, `RequireApproval` decisions are treated as denials.
     #[must_use]
     pub fn with_human_approval(mut self, approval: Arc<dyn HumanApproval>) -> Self {
-        self.approval = Some(approval);
+        self.hitl.approval = Some(approval);
         self
     }
 
@@ -119,7 +155,7 @@ impl Registry {
     /// Call a tool by name with a context.
     /// Runs the HITL stages (sensitivity → human approval) if configured before invoking the tool.
     pub async fn call(&self, name: &str, ctx: &Context, input: ToolInput) -> AppResult<ToolResult> {
-        self.call_inner(name, ctx, input, true).await
+        self.dispatch(name, ctx, input, true).await
     }
 
     /// Call a tool after the caller has already validated the input schema.
@@ -132,16 +168,17 @@ impl Registry {
         ctx: &Context,
         input: ToolInput,
     ) -> AppResult<ToolResult> {
-        self.call_inner(name, ctx, input, false).await
+        self.dispatch(name, ctx, input, false).await
     }
 
-    async fn call_inner(
+    /// The single dispatch pipeline: lookup, validation, HITL, invocation. Owns its state so it can be spawned.
+    fn dispatch(
         &self,
         name: &str,
         ctx: &Context,
         input: ToolInput,
         validate_input: bool,
-    ) -> AppResult<ToolResult> {
+    ) -> impl Future<Output = AppResult<ToolResult>> + Send + 'static {
         let span = tracing::info_span!(
             "tool.call",
             "gen_ai.operation.name" = semconv::Operation::ToolCall.as_str(),
@@ -154,52 +191,21 @@ impl Registry {
             semconv::Operation::ToolCall.as_str(),
         );
         set_span_attribute(&span, semconv::TOOL_NAME, name);
-        async {
-            let tool = self.get(name).ok_or_else(|| {
+        let tool = self.get(name);
+        let hitl = self.hitl.clone();
+        let name = name.to_owned();
+        let ctx = ctx.clone();
+        async move {
+            let tool = tool.ok_or_else(|| {
                 AppError::new(ErrorCode::NotFound, format!("tool not found: {name:?}"))
             })?;
             if validate_input {
                 validate_tool_input(tool.as_ref(), &input)?;
             }
-            self.run_hitl(tool.as_ref(), ctx, &input).await?;
-            tool.call(ctx, input).await
+            hitl.check(tool.as_ref(), &ctx, &input).await?;
+            tool.call(&ctx, input).await
         }
         .instrument(span)
-        .await
-    }
-
-    async fn run_hitl(
-        &self,
-        tool: &dyn Callable,
-        ctx: &Context,
-        input: &ToolInput,
-    ) -> AppResult<()> {
-        let evaluator = match &self.sensitivity {
-            Some(e) => e.clone(),
-            None => return Ok(()),
-        };
-        let definition = tool.definition();
-        let call = ToolCall {
-            name: definition.name.clone(),
-            input: input.clone(),
-        };
-        let decision = evaluator.evaluate(ctx, &call, &definition.envelope).await?;
-        match decision {
-            Decision::Allow => Ok(()),
-            Decision::Deny(reason) => Err(denied_error(reason)),
-            Decision::RequireApproval(reason) => match &self.approval {
-                Some(approver) => {
-                    if approver.approve(ctx, &call, &reason).await? {
-                        Ok(())
-                    } else {
-                        Err(denied_error(format!("human approval rejected: {reason}")))
-                    }
-                }
-                None => Err(denied_error(format!(
-                    "approval required but no approver configured: {reason}"
-                ))),
-            },
-        }
     }
 
     /// Search for tools whose name or description contains the query (case-insensitive).
@@ -235,7 +241,9 @@ impl Registry {
     }
 
     /// Call multiple tools with caller-supplied concurrency policy.
-    /// Each call goes through the same HITL stages as [`Registry::call`].
+    /// Each call goes through the same stages as [`Registry::call`].
+    ///
+    /// Returns one result per call, in call order. With [`BatchOptions::fail_fast`], the first error aborts the calls in flight and starts no more; unfinished calls report [`ErrorCode::Cancelled`] and may have partially run. Dropping the returned future aborts every call.
     pub async fn call_batch(
         &self,
         calls: Vec<(&str, ToolInput)>,
@@ -243,89 +251,40 @@ impl Registry {
         options: BatchOptions,
     ) -> Vec<AppResult<ToolResult>> {
         let concurrency = options.concurrency.max(1);
-        let mut results = Vec::with_capacity(calls.len());
-
-        for chunk in calls.chunks(concurrency) {
-            let mut handles = Vec::with_capacity(chunk.len());
-            for (name, input) in chunk {
-                let name = (*name).to_string();
-                let input = input.clone();
-                let ctx = ctx.clone();
-                let tool = self.get(&name);
-                let sensitivity = self.sensitivity.clone();
-                let approval = self.approval.clone();
-                let span = tracing::info_span!(
-                    "tool.call",
-                    "gen_ai.operation.name" = semconv::Operation::ToolCall.as_str(),
-                    "gen_ai.tool.name" = name.as_str(),
-                    "tool.use_id" = %ctx.tool_use_id,
-                );
-                set_span_attribute(
-                    &span,
-                    semconv::OPERATION_NAME,
-                    semconv::Operation::ToolCall.as_str(),
-                );
-                set_span_attribute(&span, semconv::TOOL_NAME, name.as_str());
-                handles.push(tokio::spawn(
-                    async move {
-                        let Some(tool) = tool else {
-                            return Err(AppError::new(
-                                ErrorCode::NotFound,
-                                format!("tool not found: {name:?}"),
-                            ));
-                        };
-                        validate_tool_input(tool.as_ref(), &input)?;
-                        if let Some(evaluator) = sensitivity {
-                            let definition = tool.definition();
-                            let call = ToolCall {
-                                name: definition.name.clone(),
-                                input: input.clone(),
-                            };
-                            let decision = evaluator
-                                .evaluate(&ctx, &call, &definition.envelope)
-                                .await?;
-                            match decision {
-                                Decision::Allow => {}
-                                Decision::Deny(reason) => return Err(denied_error(reason)),
-                                Decision::RequireApproval(reason) => match approval {
-                                    Some(approver) => {
-                                        if !approver.approve(&ctx, &call, &reason).await? {
-                                            return Err(denied_error(format!(
-                                                "human approval rejected: {reason}"
-                                            )));
-                                        }
-                                    }
-                                    None => {
-                                        return Err(denied_error(format!(
-                                            "approval required but no approver configured: {reason}"
-                                        )));
-                                    }
-                                },
-                            }
-                        }
-                        tool.call(&ctx, input).await
-                    }
-                    .instrument(span),
-                ));
+        let mut results = std::iter::repeat_with(|| None)
+            .take(calls.len())
+            .collect::<Vec<_>>();
+        let mut queued = calls.into_iter().enumerate();
+        let mut tasks = JoinSet::new();
+        let mut indexes = HashMap::new();
+        loop {
+            while tasks.len() < concurrency
+                && let Some((index, (name, input))) = queued.next()
+            {
+                let task = tasks.spawn(self.dispatch(name, ctx, input, true));
+                indexes.insert(task.id(), index);
             }
-
-            for handle in handles {
-                let result = match handle.await {
-                    Ok(result) => result,
-                    Err(error) => Err(AppError::new(
-                        ErrorCode::Internal,
-                        format!("task join error: {error}"),
-                    )),
-                };
-                let failed = result.is_err();
-                results.push(result);
-                if failed && options.fail_fast {
-                    return results;
-                }
+            let Some(joined) = tasks.join_next_with_id().await else {
+                break;
+            };
+            let failed = record(&mut results, &indexes, joined);
+            if failed && options.fail_fast {
+                break;
             }
+        }
+        tasks.abort_all();
+        while let Some(joined) = tasks.join_next_with_id().await {
+            record(&mut results, &indexes, joined);
         }
 
         results
+            .into_iter()
+            .map(|result| {
+                result.unwrap_or_else(|| {
+                    Err(AppError::cancelled("tool batch after an earlier failure"))
+                })
+            })
+            .collect()
     }
 
     /// Number of registered tools.
@@ -342,6 +301,30 @@ impl Registry {
     pub fn contains(&self, name: &str) -> bool {
         self.tools.read().contains_key(name)
     }
+}
+
+/// Store a joined call's outcome and report whether it failed. Aborted calls stay unrecorded.
+fn record(
+    results: &mut [Option<AppResult<ToolResult>>],
+    indexes: &HashMap<tokio::task::Id, usize>,
+    joined: Result<(tokio::task::Id, AppResult<ToolResult>), JoinError>,
+) -> bool {
+    let (id, result) = match joined {
+        Ok((id, result)) => (id, result),
+        Err(error) if error.is_cancelled() => return false,
+        Err(error) => (
+            error.id(),
+            Err(AppError::new(
+                ErrorCode::Internal,
+                format!("tool task failed: {error}"),
+            )),
+        ),
+    };
+    let failed = result.is_err();
+    if let Some(slot) = indexes.get(&id).and_then(|&index| results.get_mut(index)) {
+        *slot = Some(result);
+    }
+    failed
 }
 
 fn validate_tool_input(tool: &dyn Callable, input: &ToolInput) -> AppResult<()> {
@@ -638,9 +621,61 @@ mod tests {
             )
             .await;
 
-        assert_eq!(results.len(), 1);
+        assert_eq!(results.len(), 2);
         assert_eq!(results[0].as_ref().unwrap_err().code(), ErrorCode::NotFound);
+        assert_eq!(
+            results[1].as_ref().unwrap_err().code(),
+            ErrorCode::Cancelled
+        );
     }
+
+    #[tokio::test(start_paused = true)]
+    async fn call_batch_fail_fast_aborts_calls_in_flight() {
+        let finished = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let registry = Registry::new();
+        let done = Arc::clone(&finished);
+        registry
+            .register(
+                crate::from_fn(
+                    "slow",
+                    "slow side effect",
+                    move |_ctx: Context, _input: EmptyInput| {
+                        let done = Arc::clone(&done);
+                        async move {
+                            tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+                            done.store(true, std::sync::atomic::Ordering::SeqCst);
+                            Ok(crate::text_result("done"))
+                        }
+                    },
+                )
+                .unwrap(),
+            )
+            .unwrap();
+
+        let results = registry
+            .call_batch(
+                vec![
+                    ("missing", ToolInput::empty()),
+                    ("slow", ToolInput::empty()),
+                ],
+                &Context::new(),
+                BatchOptions {
+                    concurrency: 2,
+                    fail_fast: true,
+                },
+            )
+            .await;
+        tokio::time::sleep(std::time::Duration::from_secs(10)).await;
+
+        assert!(!finished.load(std::sync::atomic::Ordering::SeqCst));
+        assert_eq!(
+            results[1].as_ref().unwrap_err().code(),
+            ErrorCode::Cancelled
+        );
+    }
+
+    #[derive(serde::Deserialize, schemars::JsonSchema)]
+    struct EmptyInput {}
 
     #[tokio::test]
     async fn call_requires_approval_denies_without_approver_and_allows_with_approval() {
