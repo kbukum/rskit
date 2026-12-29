@@ -1,12 +1,11 @@
 name: Release
 
 # Toven owns the authoritative rskit release. This workflow runs after a GitHub
-# Release is published (or via workflow_dispatch for a resume) and drives the
-# release-readiness sweep, publish dry-run, SBOM generation, and the idempotent
-# crates.io publication through the pinned, checksum-verified Toven binary — the
-# `make release-*` targets delegate to it. The general coverage gate stays on the
-# native rskit tooling. cargo (deny/audit/cyclonedx/publish) is still installed
-# because Toven shells out to it for those steps.
+# Release is published (or via workflow_dispatch for a resume). `verify` runs the
+# release-readiness sweep, coverage, publish dry-run, and SBOM generation without
+# publishing rights. `publish` runs in the protected `release` environment, signs
+# the SBOMs, and publishes to crates.io through trusted publishing (OIDC), so no
+# long-lived registry token exists. Setup: docs/RELEASING.md#trusted-publishing.
 
 on:
   release:
@@ -25,28 +24,26 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.event.release.tag_name || inputs.tag }}
   cancel-in-progress: false
 
+env:
+  RELEASE_TAG: ${{ github.event.release.tag_name || inputs.tag }}
+
 jobs:
-  publish:
-    name: Publish release
+  verify:
+    name: Verify release
     runs-on: ubuntu-latest
-    # GitHub-hosted runners hard-cap at 6h. The first release waits out the
-    # crates.io new-crate rate budget (~11h for ~69 new crates), so the job may
-    # exit here mid-publish; the rate-aware publisher is idempotent, so a
-    # workflow_dispatch re-trigger resumes from where it left off.
-    timeout-minutes: 350
-    permissions:
-      contents: write
-      id-token: write
-    env:
-      RELEASE_TAG: ${{ github.event.release.tag_name || inputs.tag }}
+    timeout-minutes: 120
+    outputs:
+      commit: ${{ steps.target.outputs.commit }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
-          ref: ${{ github.event.release.tag_name || inputs.tag }}
+          ref: ${{ env.RELEASE_TAG }}
           fetch-depth: 0
+          persist-credentials: false
       - name: Check Python tooling runtime
         run: python3 -c 'import sys; raise SystemExit(0 if sys.version_info >= (3, 11) else "Python 3.11+ is required")'
       - name: Validate release target
+        id: target
         run: |
           set -euo pipefail
           case "$RELEASE_TAG" in
@@ -64,40 +61,75 @@ jobs:
             echo "error: release tag ${RELEASE_TAG} must be reachable from origin/main" >&2
             exit 1
           fi
-      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31  # stable
+          echo "commit=${tag_commit}" >> "$GITHUB_OUTPUT"
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31  # v1
         with:
           toolchain: "1.97"
           components: clippy,rustfmt,llvm-tools-preview
-      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02  # v2
+      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02  # v2.91.1
         with:
-          tool: cargo-deny@0.20.2,cargo-audit,cargo-nextest,cargo-llvm-cov,cargo-cyclonedx
+          tool: cargo-deny@0.20.2,cargo-audit@0.23.0,cargo-nextest@0.9.152,cargo-llvm-cov@0.9.4,cargo-cyclonedx@0.5.10
       - name: Install nightly for rustdoc JSON
         run: rustup toolchain install nightly --profile minimal
       - name: Install cargo-public-api
         run: cargo install cargo-public-api --version 0.52.0 --locked
       - name: Install mold linker
         run: sudo apt-get install -y mold
-      - name: Install cosign
-        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab  # v4.1.4
       - name: Install the pinned Toven release
         id: toven
         # Pinned by immutable commit SHA; the action installs the Toven release
         # built from that commit. The action wraps the reference install contract
         # (checksum + keyless Sigstore signature over SHA256SUMS) before use.
         uses: kbukum/toven/.github/actions/toven@82cd862dc36b942503f62552a9162797bf002ad8 # v0.1.0-alpha.16
-      - name: Show the installed Toven version
-        run: '"${{ steps.toven.outputs.toven }}" --version'
-      - name: Release readiness
-        run: make TOVEN="${{ steps.toven.outputs.toven }}" release-readiness
-      - name: Coverage thresholds
-        run: make TOVEN="${{ steps.toven.outputs.toven }}" release-coverage
-      - name: Publish dry-run
-        run: make TOVEN="${{ steps.toven.outputs.toven }}" publish-dry-run
-      - name: Generate SBOM
-        run: make TOVEN="${{ steps.toven.outputs.toven }}" release-sbom
-      - name: Sign SBOMs
+      - name: Readiness, coverage, publish dry-run, and SBOM
         env:
-          COSIGN_EXPERIMENTAL: "1"
+          TOVEN: ${{ steps.toven.outputs.toven }}
+        run: |
+          "$TOVEN" --version
+          make release-readiness
+          make release-coverage
+          make publish-dry-run
+          make release-sbom
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: sbom
+          path: target/sbom
+          if-no-files-found: error
+
+  publish:
+    name: Publish release
+    needs: verify
+    runs-on: ubuntu-latest
+    # Required reviewers and the allowed `v*` tags and `main` branch are set on
+    # this environment in the repository settings.
+    environment: release
+    # The rate-aware publisher is idempotent, so a workflow_dispatch re-trigger
+    # resumes a partially published train.
+    timeout-minutes: 180
+    permissions:
+      contents: write  # attach SBOMs to the GitHub release
+      id-token: write  # crates.io trusted publishing and keyless signing
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          ref: ${{ needs.verify.outputs.commit }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31  # v1
+        with:
+          toolchain: "1.97"
+      - name: Install mold linker
+        run: sudo apt-get install -y mold
+      - name: Install cosign
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab  # v4.1.4
+      - name: Install the pinned Toven release
+        id: toven
+        uses: kbukum/toven/.github/actions/toven@82cd862dc36b942503f62552a9162797bf002ad8 # v0.1.0-alpha.16
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          name: sbom
+          path: target/sbom
+      - name: Sign SBOMs
         run: |
           set -euo pipefail
           shopt -s nullglob
@@ -107,29 +139,67 @@ jobs:
             exit 1
           fi
           # Keyless signing is per-file and independent, so sign in bounded
-          # parallel (8-wide) rather than serially. The bound keeps concurrent
-          # Fulcio/Rekor calls well under any throttling while cutting the step
-          # from ~72 serial signings to ~1/8 the wall time. `xargs` fails the
-          # step if any signing exits non-zero.
+          # parallel (8-wide) to keep Fulcio/Rekor calls under throttling limits.
+          # `xargs` fails the step if any signing exits non-zero.
           printf '%s\0' "${sboms[@]}" | xargs -0 -P 8 -I {} \
             cosign sign-blob --yes --bundle "{}.bundle" "{}"
-      - name: Check crates.io token
-        id: crates-token
+
+      # A trusted-publishing token lives 30 minutes, less than a large train needs
+      # under crates.io rate limits. Each pass gets a fresh token and resumes the
+      # idempotent publish; the last pass is allowed to fail the job.
+      - name: Authenticate with crates.io (pass 1)
+        id: auth-1
+        uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9  # v1.0.6
+      - name: Publish crates in dependency order (pass 1)
+        id: publish-1
+        continue-on-error: true
+        timeout-minutes: 28
         env:
-          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
-        run: |
-          if [ -n "$CARGO_REGISTRY_TOKEN" ]; then
-            echo "present=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "present=false" >> "$GITHUB_OUTPUT"
-            echo "::notice::Skipping crates.io publish because CARGO_REGISTRY_TOKEN is not configured."
-          fi
-      - name: Publish crates in dependency order
-        if: steps.crates-token.outputs.present == 'true'
-        env:
-          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+          CARGO_REGISTRY_TOKEN: ${{ steps.auth-1.outputs.token }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: make TOVEN="${{ steps.toven.outputs.toven }}" release-publish
+          TOVEN: ${{ steps.toven.outputs.toven }}
+        run: make release-publish
+      - name: Authenticate with crates.io (pass 2)
+        id: auth-2
+        if: steps.publish-1.outcome == 'failure'
+        uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9  # v1.0.6
+      - name: Publish crates in dependency order (pass 2)
+        id: publish-2
+        if: steps.publish-1.outcome == 'failure'
+        continue-on-error: true
+        timeout-minutes: 28
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ steps.auth-2.outputs.token }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TOVEN: ${{ steps.toven.outputs.toven }}
+        run: make release-publish
+      - name: Authenticate with crates.io (pass 3)
+        id: auth-3
+        if: steps.publish-2.outcome == 'failure'
+        uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9  # v1.0.6
+      - name: Publish crates in dependency order (pass 3)
+        id: publish-3
+        if: steps.publish-2.outcome == 'failure'
+        continue-on-error: true
+        timeout-minutes: 28
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ steps.auth-3.outputs.token }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TOVEN: ${{ steps.toven.outputs.toven }}
+        run: make release-publish
+      - name: Authenticate with crates.io (pass 4)
+        id: auth-4
+        if: steps.publish-3.outcome == 'failure'
+        uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9  # v1.0.6
+      - name: Publish crates in dependency order (pass 4)
+        if: steps.publish-3.outcome == 'failure'
+        timeout-minutes: 28
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ steps.auth-4.outputs.token }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TOVEN: ${{ steps.toven.outputs.toven }}
+        run: make release-publish
+
       - name: Upload generated assets to GitHub release
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
