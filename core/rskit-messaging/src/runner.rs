@@ -3,11 +3,12 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use rskit_errors::{AppError, AppResult, ErrorCode};
+use rskit_errors::{AppResult, ErrorCode};
 use rskit_stream::SpawnedTask;
 use tracing;
 
 use crate::handler::MessageHandler;
+use crate::loop_slot::LoopSlot;
 use crate::metrics::{MetricsCollector, NoopMetrics};
 use crate::traits::MessageConsumer;
 
@@ -20,7 +21,7 @@ pub struct ConsumerRunner<T: Send + Sync + Clone + 'static> {
     consumer: Arc<dyn MessageConsumer<T>>,
     handler: Arc<dyn MessageHandler<T>>,
     metrics: Arc<dyn MetricsCollector>,
-    task: parking_lot::Mutex<Option<SpawnedTask>>,
+    consume_loop: LoopSlot,
     shutdown_timeout: Duration,
 }
 
@@ -31,7 +32,7 @@ impl<T: Send + Sync + Clone + 'static> ConsumerRunner<T> {
             consumer,
             handler,
             metrics: Arc::new(NoopMetrics),
-            task: parking_lot::Mutex::new(None),
+            consume_loop: LoopSlot::new(),
             shutdown_timeout: Duration::from_secs(10),
         }
     }
@@ -52,27 +53,24 @@ impl<T: Send + Sync + Clone + 'static> ConsumerRunner<T> {
 
     /// Returns `true` when the consumption loop is running.
     pub fn is_running(&self) -> bool {
-        let guard = self.task.lock();
-        guard.as_ref().is_some_and(|t| !t.is_finished())
+        self.consume_loop.is_running()
     }
 
     /// Start the consumption loop.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error while the loop is running or stopping.
     pub fn run(&self) -> AppResult<()> {
-        {
-            let guard = self.task.lock();
-            if guard.as_ref().is_some_and(|t| !t.is_finished()) {
-                return Err(AppError::new(
-                    ErrorCode::InvalidInput,
-                    "runner is already running",
-                ));
-            }
-        }
+        self.consume_loop.start("runner", || self.spawn_loop())
+    }
 
+    fn spawn_loop(&self) -> SpawnedTask {
         let consumer = self.consumer.clone();
         let handler = self.handler.clone();
         let metrics = self.metrics.clone();
 
-        let task = SpawnedTask::spawn(move |cancel| async move {
+        SpawnedTask::spawn(move |cancel| async move {
             tracing::info!("consumer runner started");
             loop {
                 tokio::select! {
@@ -110,28 +108,16 @@ impl<T: Send + Sync + Clone + 'static> ConsumerRunner<T> {
                 }
             }
             tracing::info!("consumer runner exited");
-        });
-
-        *self.task.lock() = Some(task);
-
-        Ok(())
+        })
     }
 
     /// Stop the consumption loop and wait for it to finish.
     pub async fn stop(&self) -> AppResult<()> {
-        let task = {
-            let mut guard = self.task.lock();
-            guard.take()
-        };
-
-        let Some(task) = task else {
-            return Err(AppError::new(
-                ErrorCode::InvalidInput,
-                "runner is not running",
-            ));
-        };
-
-        task.shutdown(self.shutdown_timeout).await;
+        let stopping = self
+            .consume_loop
+            .stop("runner", self.shutdown_timeout)
+            .await?;
+        drop(stopping);
         tracing::info!("consumer runner stopped");
         Ok(())
     }
