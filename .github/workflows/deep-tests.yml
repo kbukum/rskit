@@ -42,7 +42,8 @@ jobs:
       - name: Run mutation tests
         env:
           CRATE: ${{ matrix.crate }}
-        run: cargo mutants --manifest-path core/Cargo.toml -p "$CRATE" --all-features --test-tool nextest -j 2
+        # In place: the core facade has path dependencies outside core/, which a copied tree would miss.
+        run: cargo mutants --in-place --manifest-path core/Cargo.toml -p "$CRATE" --all-features --test-tool nextest --output .
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         if: always()
         with:
