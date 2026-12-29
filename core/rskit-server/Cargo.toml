@@ -73,6 +73,7 @@ grpc = [
     "dep:tonic",
     "dep:tonic-reflection",
     "dep:rskit-grpc",
+    "dep:rustls",
     "dep:tower",
 ]
 

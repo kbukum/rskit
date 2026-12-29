@@ -29,6 +29,10 @@ let server = HttpServerBuilder::new(HttpServerConfig::default(), CancellationTok
     .build()?;
 ```
 
+## gRPC
+
+`GrpcServerBuilder` serves every added service (and reflection, when configured) on one listener. `start` binds the listener and loads TLS before returning, so address conflicts, bad certificates, invalid descriptors, and duplicate service names are startup errors. `GrpcServer::local_addr` reports the bound address.
+
 ## TLS policy
 
 `HttpServerConfig::tls` uses `rskit_security::TlsConfig` with `cert_file` and `key_file` required for direct HTTPS serving. Client-only settings such as `skip_verify`, `ca_file`, and `server_name` are rejected for server TLS.
