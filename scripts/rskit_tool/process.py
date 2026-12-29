@@ -114,7 +114,7 @@ def run_streamed(
                 if teeing:
                     try:
                         emit(line)
-                    except Exception:  # noqa: BLE001 - any sink failure disables teeing, never drainage.
+                    except Exception:
                         teeing = False
             returncode = process.wait()
     except OSError as error:
@@ -168,7 +168,7 @@ def run_parallel(tasks: Sequence[ParallelTask[T]], *, jobs: int | None = None) -
             index, task = futures[future]
             try:
                 results[index] = future.result()
-            except Exception as error:  # noqa: BLE001 - preserve task name while aggregating all failures.
+            except Exception as error:
                 failures.append(f"{task.name}: {error}")
 
     if failures:

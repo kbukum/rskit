@@ -34,9 +34,7 @@ def changed_paths(base: str = "origin/main...HEAD") -> list[Path]:
 def latest_tag() -> str | None:
     """Return the most recent annotated/lightweight tag, or None when untagged."""
 
-    completed = run(
-        ["git", "describe", "--tags", "--abbrev=0"], cwd=ROOT, capture=True, check=False
-    )
+    completed = run(["git", "describe", "--tags", "--abbrev=0"], cwd=ROOT, capture=True, check=False)
     if completed.returncode != 0:
         return None
     tag = completed.stdout.strip()
@@ -46,9 +44,7 @@ def latest_tag() -> str | None:
 def merge_base(left: str, right: str) -> str | None:
     """Return the best common ancestor of two refs (None when unrelated)."""
 
-    completed = run(
-        ["git", "merge-base", left, right], cwd=ROOT, capture=True, check=False
-    )
+    completed = run(["git", "merge-base", left, right], cwd=ROOT, capture=True, check=False)
     if completed.returncode != 0:
         return None
     base = completed.stdout.strip()
@@ -58,9 +54,7 @@ def merge_base(left: str, right: str) -> str | None:
 def file_at_ref(ref: str, relative_path: str) -> str | None:
     """Return the text of ``relative_path`` at ``ref`` (None when it is absent)."""
 
-    completed = run(
-        ["git", "show", f"{ref}:{relative_path}"], cwd=ROOT, capture=True, check=False
-    )
+    completed = run(["git", "show", f"{ref}:{relative_path}"], cwd=ROOT, capture=True, check=False)
     if completed.returncode != 0:
         return None
     return completed.stdout

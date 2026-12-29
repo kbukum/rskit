@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import unittest
 
-from . import support  # noqa: F401
 from rskit_tool.commands.groups import build_layer_dot, build_module_index, layer_order, parse_groups, reduced_edges
 from rskit_tool.commands.sbom import validate_target_subdir
 from rskit_tool.errors import ToolError

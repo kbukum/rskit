@@ -10,7 +10,6 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
-from . import support  # noqa: F401
 from rskit_tool.cargo import Package, packages_for_paths
 from rskit_tool.cli import build_parser
 from rskit_tool.commands import checks
@@ -26,9 +25,13 @@ class ToolingCommandTests(unittest.TestCase):
         manifest = ROOT / "core/Cargo.toml"
         for resolved, exempt in (("serde_with v3.24.0\n", True), ("chrono v0.4.45\n", False)):
             with self.subTest(resolved=resolved):
-                with mock.patch.object(checks, "load_toml", return_value={"package": [{"name": "chrono"}]}):
-                    with mock.patch.object(checks, "run", return_value=SimpleNamespace(stdout=resolved)) as run_command:
-                        checks.audit_lockfile(manifest)
+                locked = {"package": [{"name": "chrono"}]}
+                tree = SimpleNamespace(stdout=resolved)
+                with (
+                    mock.patch.object(checks, "load_toml", return_value=locked),
+                    mock.patch.object(checks, "run", return_value=tree) as run_command,
+                ):
+                    checks.audit_lockfile(manifest)
 
                 tree_command = run_command.call_args_list[0].args[0]
                 self.assertIn("--all-features", tree_command)
