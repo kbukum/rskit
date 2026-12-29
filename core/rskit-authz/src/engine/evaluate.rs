@@ -20,7 +20,18 @@ pub struct Engine {
 
 impl Engine {
     /// Construct an engine from roles and policies.
+    ///
+    /// Rejects malformed rules: a policy needs at least one action and resource, and each condition needs a key and either one value (`equals`, `not_equals`), at least one value (`one_of`), or a complete attribute comparison without literal values.
     pub fn new(roles: Vec<Role>, policies: Vec<Policy>) -> AppResult<Self> {
+        for policy in &policies {
+            if policy.actions.is_empty() || policy.resources.is_empty() {
+                return Err(AppError::invalid_input(
+                    "policy",
+                    format!("policy {:?} needs actions and resources", policy.name),
+                ));
+            }
+            validate_conditions(&policy.conditions)?;
+        }
         let mut indexed_roles = HashMap::with_capacity(roles.len());
         for role in roles {
             if role.name.is_empty() {
@@ -28,6 +39,9 @@ impl Engine {
                     "role.name",
                     "role name is required",
                 ));
+            }
+            for permission in &role.permissions {
+                validate_conditions(&permission.conditions)?;
             }
             if indexed_roles.insert(role.name.clone(), role).is_some() {
                 return Err(AppError::invalid_input("role.name", "duplicate role"));
@@ -44,11 +58,12 @@ impl Engine {
     /// Deny policies are evaluated before role grants and allow policies.
     /// Object-level constraints that should limit a role should be attached to the role [`Permission`];
     /// constraints that must override any broad grant should be modeled as deny policies.
+    /// A condition whose attribute is missing counts as met for deny policies and as unmet for grants, so missing data never widens access.
     #[must_use]
     pub fn authorize(&self, request: &Request) -> Decision {
         // 1. Deny policies always take precedence.
         for policy in &self.policies {
-            if policy.effect == Effect::Deny && policy.matches(request) {
+            if policy.effect == Effect::Deny && policy.matches(request, true) {
                 return Decision {
                     allowed: false,
                     reason: String::from("denied by policy"),
@@ -66,7 +81,7 @@ impl Engine {
 
         // 3. ABAC allow policies.
         for policy in &self.policies {
-            if policy.effect == Effect::Allow && policy.matches(request) {
+            if policy.effect == Effect::Allow && policy.matches(request, false) {
                 return Decision {
                     allowed: true,
                     reason: String::from("allowed by policy"),
@@ -117,50 +132,74 @@ impl Checker for Engine {
 impl Permission {
     fn matches_request(&self, request: &Request) -> bool {
         self.matches(&request.resource.resource_type, &request.action)
-            && self
-                .conditions
-                .iter()
-                .all(|condition| condition.matches(request))
+            && conditions_hold(&self.conditions, request, false)
     }
 }
 
 impl Policy {
-    fn matches(&self, request: &Request) -> bool {
-        if !match_dimension(&self.resources, &request.resource.resource_type)
-            || !match_dimension(&self.actions, &request.action)
-        {
-            return false;
-        }
-        self.conditions
-            .iter()
-            .all(|condition| condition.matches(request))
+    fn matches(&self, request: &Request, when_unknown: bool) -> bool {
+        match_dimension(&self.resources, &request.resource.resource_type)
+            && match_dimension(&self.actions, &request.action)
+            && conditions_hold(&self.conditions, request, when_unknown)
     }
 }
 
+fn conditions_hold(conditions: &[Condition], request: &Request, when_unknown: bool) -> bool {
+    conditions
+        .iter()
+        .all(|condition| condition.evaluate(request).unwrap_or(when_unknown))
+}
+
+fn validate_conditions(conditions: &[Condition]) -> AppResult<()> {
+    for condition in conditions {
+        let comparison = condition.compare_source.is_some() || condition.compare_key.is_some();
+        let valid = !condition.key.is_empty()
+            && if comparison {
+                condition.compare_source.is_some()
+                    && condition
+                        .compare_key
+                        .as_deref()
+                        .is_some_and(|key| !key.is_empty())
+                    && condition.values.is_empty()
+            } else {
+                match condition.operator {
+                    Operator::Equals | Operator::NotEquals => condition.values.len() == 1,
+                    Operator::OneOf => !condition.values.is_empty(),
+                }
+            };
+        if !valid {
+            return Err(AppError::invalid_input(
+                "condition",
+                format!("malformed condition on {:?}", condition.key),
+            ));
+        }
+    }
+    Ok(())
+}
+
 impl Condition {
-    fn matches(&self, request: &Request) -> bool {
-        let Some(actual) = attribute_value(request, self.source, &self.key) else {
-            return false;
-        };
+    /// `None` when a referenced attribute is missing, so the outcome is unknown.
+    fn evaluate(&self, request: &Request) -> Option<bool> {
+        let actual = attribute_value(request, self.source, &self.key)?;
 
         if let (Some(compare_source), Some(compare_key)) =
             (self.compare_source, self.compare_key.as_deref())
         {
-            let Some(other) = attribute_value(request, compare_source, compare_key) else {
-                return false;
-            };
-            // Cross-field comparison: exactly one dynamic value, no Vec allocation.
-            match self.operator {
-                Operator::Equals | Operator::OneOf => actual == other,
+            let other = attribute_value(request, compare_source, compare_key)?;
+            Some(match self.operator {
+                Operator::Equals => actual == other,
                 Operator::NotEquals => actual != other,
-            }
+                Operator::OneOf => match &other {
+                    Value::Array(items) => items.contains(&actual),
+                    _ => actual == other,
+                },
+            })
         } else {
-            // Literal-value comparison: compare by reference, no clone.
-            match self.operator {
-                Operator::Equals => self.values.len() == 1 && actual == self.values[0],
-                Operator::NotEquals => self.values.len() == 1 && actual != self.values[0],
-                Operator::OneOf => self.values.iter().any(|v| v == &actual),
-            }
+            Some(match self.operator {
+                Operator::Equals => self.values.first() == Some(&actual),
+                Operator::NotEquals => self.values.first() != Some(&actual),
+                Operator::OneOf => self.values.contains(&actual),
+            })
         }
     }
 }

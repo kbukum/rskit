@@ -12,7 +12,9 @@ use tracing::Instrument;
 use crate::callable::Callable;
 use crate::context::Context;
 use crate::definition::{Definition, ExecutionHint};
-use crate::hitl::{Decision, HumanApproval, SensitivityEvaluator, ToolCall, denied_error};
+use crate::hitl::{
+    Decision, HumanApproval, SensitivityEvaluator, ToolCall, denied_error, validate_predicate,
+};
 use crate::io::ToolInput;
 use crate::result::ToolResult;
 
@@ -71,7 +73,7 @@ impl Registry {
         self
     }
 
-    /// Register a tool. Returns error on empty name or duplicate.
+    /// Register a tool. Returns error on empty name, duplicate, or a malformed sensitive predicate.
     pub fn register(&self, tool: Box<dyn Callable>) -> AppResult<()> {
         let name = tool.definition().name.clone();
         if name.trim().is_empty() {
@@ -79,6 +81,9 @@ impl Registry {
                 ErrorCode::InvalidInput,
                 "tool name must not be empty",
             ));
+        }
+        for predicate in &tool.definition().envelope.sensitive_invocations {
+            validate_predicate(predicate)?;
         }
         let mut tools = self.tools.write();
         if tools.contains_key(&name) {
@@ -457,6 +462,29 @@ mod tests {
             .register(stub("", Envelope::default()))
             .expect_err("empty name rejected");
         assert_eq!(err.code(), ErrorCode::InvalidInput);
+    }
+
+    #[tokio::test]
+    async fn register_rejects_malformed_sensitive_predicates() {
+        let registry = Registry::new();
+        for (jsonpath, matcher) in [
+            ("$.msg", SensitiveMatcher::Regex("(".to_owned())),
+            ("$.items[0]", SensitiveMatcher::Exists),
+            ("$.nested.", SensitiveMatcher::Exists),
+            ("$.amount", SensitiveMatcher::Gt(f64::NAN)),
+        ] {
+            let env = Envelope {
+                sensitive_invocations: vec![SensitivePredicate {
+                    jsonpath: jsonpath.to_owned(),
+                    matcher,
+                }],
+                ..Envelope::default()
+            };
+            let err = registry
+                .register(stub("bad", env))
+                .expect_err("malformed predicate rejected");
+            assert_eq!(err.code(), ErrorCode::InvalidInput, "{jsonpath}");
+        }
     }
 
     #[tokio::test]

@@ -65,7 +65,7 @@ fn key_validation_distinguishes_revoked_expired_and_grace_period() {
             Some(Timestamp::now() - SignedDuration::from_mins(5)),
             None
         )
-        .is_expired_past_grace()
+        .is_expired()
     );
     assert!(matches!(
         validate(&key(
@@ -76,12 +76,12 @@ fn key_validation_distinguishes_revoked_expired_and_grace_period() {
         Err(KeyValidationError::Expired)
     ));
     assert!(
-        !key(
+        key(
             true,
             Some(Timestamp::now() - SignedDuration::from_mins(5)),
             Some(Timestamp::now() + SignedDuration::from_mins(5))
         )
-        .is_expired_past_grace()
+        .is_expired()
     );
     assert!(
         key(
@@ -89,7 +89,7 @@ fn key_validation_distinguishes_revoked_expired_and_grace_period() {
             None,
             Some(Timestamp::now() - SignedDuration::from_mins(1))
         )
-        .is_expired_past_grace()
+        .is_expired()
     );
 }
 

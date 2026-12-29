@@ -444,10 +444,12 @@ fn verifiers_return_expected_outcomes() {
         matches!(warning, VerificationOutcome::Warning(messages) if messages == vec!["unsigned skill manifest"])
     );
 
-    let verified = WarnOnlyVerifier
+    let signed = WarnOnlyVerifier
         .verify(&manifest("signed"), Path::new("."))
-        .expect("signed manifest verifies");
-    assert_eq!(verified, VerificationOutcome::Verified);
+        .expect("warn verifier succeeds");
+    assert!(
+        matches!(signed, VerificationOutcome::Warning(messages) if messages == vec!["skill signature not verified"])
+    );
 
     let denied = DenyVerifier
         .verify(&manifest("signed"), Path::new("."))

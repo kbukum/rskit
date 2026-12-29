@@ -276,3 +276,89 @@ fn cross_attribute_comparison_fails_closed_when_compare_value_is_missing() {
 
     assert!(!engine.check(&request));
 }
+
+fn deny_policy(operator: Operator, values: Vec<serde_json::Value>) -> Policy {
+    Policy {
+        name: String::from("block"),
+        effect: Effect::Deny,
+        actions: vec![String::from("read")],
+        resources: vec![String::from("article")],
+        conditions: vec![Condition {
+            source: AttributeSource::Subject,
+            key: String::from("tier"),
+            operator,
+            values,
+            compare_source: None,
+            compare_key: None,
+        }],
+    }
+}
+
+fn viewer() -> Role {
+    Role {
+        name: String::from("viewer"),
+        inherits: vec![],
+        permissions: vec![Permission {
+            resource: String::from("article"),
+            action: String::from("read"),
+            conditions: vec![],
+        }],
+    }
+}
+
+#[test]
+fn deny_policies_fail_closed_when_an_attribute_is_missing() {
+    for operator in [Operator::Equals, Operator::NotEquals, Operator::OneOf] {
+        let engine = Engine::new(
+            vec![viewer()],
+            vec![deny_policy(operator, vec![json!("free")])],
+        )
+        .unwrap();
+
+        assert!(!engine.check(&empty_request()), "{operator:?}");
+    }
+}
+
+#[test]
+fn deny_policy_does_not_apply_when_any_condition_is_definitely_false() {
+    let mut policy = deny_policy(Operator::Equals, vec![json!("free")]);
+    policy.conditions.push(Condition {
+        source: AttributeSource::Resource,
+        key: String::from("type"),
+        operator: Operator::Equals,
+        values: vec![json!("invoice")],
+        compare_source: None,
+        compare_key: None,
+    });
+    let engine = Engine::new(vec![viewer()], vec![policy]).unwrap();
+
+    assert!(engine.check(&empty_request()));
+}
+
+#[test]
+fn malformed_policies_and_permissions_are_rejected() {
+    let mut no_actions = deny_policy(Operator::Equals, vec![json!("free")]);
+    no_actions.actions.clear();
+    let mut half_compare = deny_policy(Operator::Equals, vec![]);
+    half_compare.conditions[0].compare_key = Some(String::from("tier"));
+    let mut empty_key = deny_policy(Operator::Equals, vec![json!("free")]);
+    empty_key.conditions[0].key.clear();
+
+    for policy in [
+        deny_policy(Operator::Equals, vec![]),
+        deny_policy(Operator::NotEquals, vec![json!("a"), json!("b")]),
+        deny_policy(Operator::OneOf, vec![]),
+        no_actions,
+        half_compare,
+        empty_key,
+    ] {
+        assert!(
+            Engine::new(vec![], vec![policy.clone()]).is_err(),
+            "{policy:?}"
+        );
+    }
+
+    let mut role = viewer();
+    role.permissions[0].conditions = deny_policy(Operator::Equals, vec![]).conditions;
+    assert!(Engine::new(vec![role], vec![]).is_err());
+}

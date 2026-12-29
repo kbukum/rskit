@@ -22,19 +22,19 @@ pub trait Verifier: Send + Sync {
     fn verify(&self, manifest: &Manifest, root: &Path) -> Result<VerificationOutcome, SkillError>;
 }
 
-/// Default warn-only verifier.
+/// Default warn-only verifier. It checks no signature, so it never reports [`VerificationOutcome::Verified`].
 #[derive(Debug, Default, Clone, Copy)]
 pub struct WarnOnlyVerifier;
 
 impl Verifier for WarnOnlyVerifier {
     fn verify(&self, manifest: &Manifest, _root: &Path) -> Result<VerificationOutcome, SkillError> {
-        if manifest.signature.is_some() {
-            Ok(VerificationOutcome::Verified)
+        // No signature is checked, so a present one must never be reported as verified.
+        let warning = if manifest.signature.is_some() {
+            "skill signature not verified"
         } else {
-            Ok(VerificationOutcome::Warning(vec![
-                "unsigned skill manifest".to_string(),
-            ]))
-        }
+            "unsigned skill manifest"
+        };
+        Ok(VerificationOutcome::Warning(vec![warning.to_string()]))
     }
 }
 

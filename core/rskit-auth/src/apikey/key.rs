@@ -112,22 +112,14 @@ impl fmt::Debug for Key {
 }
 
 impl Key {
-    /// Return `true` when the key is expired and beyond any grace period.
+    /// Return `true` once the expiry or the rotation grace deadline has passed, whichever comes first.
     #[must_use]
-    pub fn is_expired_past_grace(&self) -> bool {
+    pub fn is_expired(&self) -> bool {
         let now = Timestamp::now();
-        if let Some(grace_ends_at) = self.grace_ends_at
-            && now > grace_ends_at
-        {
-            return true;
-        }
-        if let Some(expires_at) = self.expires_at
-            && now > expires_at
-            && self.grace_ends_at.is_none()
-        {
-            return true;
-        }
-        false
+        [self.expires_at, self.grace_ends_at]
+            .into_iter()
+            .flatten()
+            .any(|deadline| now > deadline)
     }
 }
 
@@ -251,7 +243,7 @@ pub enum KeyValidationError {
     /// The key has been revoked.
     #[error("key is revoked")]
     Revoked,
-    /// The key is expired past its grace period.
+    /// The key has expired or its rotation grace period has ended.
     #[error("key is expired")]
     Expired,
 }
@@ -261,7 +253,7 @@ pub fn validate(key: &Key) -> Result<(), KeyValidationError> {
     if !key.is_active {
         return Err(KeyValidationError::Revoked);
     }
-    if key.is_expired_past_grace() {
+    if key.is_expired() {
         return Err(KeyValidationError::Expired);
     }
     Ok(())
