@@ -48,6 +48,7 @@ The rules every rskit change follows. Read only the section your task needs. Gat
 ## Tests
 
 - Test first: a failing test, the smallest fix, then refactor while green. Every fix gets a regression test.
+- Run git in tests and tools without inherited repository variables (`rskit_git::REPOSITORY_ENV_VARS`); hooks export them, and they redirect git away from the intended directory.
 - Cover failure paths. Tests are deterministic in any order and in parallel: `tokio::time::pause()` and `advance()`, never sleep; no real network by default.
 - Serialize environment mutation; use `rskit_testutil::CurrentDirGuard` for the working directory.
 - Reuse and extend the doubles in `rskit-testutil`. A double proves a contract, not a real integration.
