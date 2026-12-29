@@ -450,3 +450,22 @@ fn kafka_error_helpers_preserve_error_codes_and_context() {
         assert!(error.to_string().contains("Kafka"));
     }
 }
+
+#[test]
+fn kafka_headers_round_trip_through_records() {
+    let headers = std::collections::HashMap::from([
+        ("message-id".to_string(), "id-1".to_string()),
+        ("tenant".to_string(), "acme".to_string()),
+    ]);
+    let delivered = rdkafka::message::OwnedMessage::new(
+        Some(b"payload".to_vec()),
+        None,
+        "events".to_string(),
+        rdkafka::Timestamp::NotAvailable,
+        0,
+        1,
+        Some(crate::producer::record_headers(&headers)),
+    );
+
+    assert_eq!(crate::consumer::message_from(&delivered).headers, headers);
+}

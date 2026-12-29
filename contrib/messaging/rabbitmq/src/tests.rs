@@ -403,8 +403,8 @@ async fn forwarding_task_delivers_messages_and_notifies_when_stream_ends() {
     let (sender, mut receiver) = mpsc::channel(2);
     let active_tasks = Arc::new(AtomicUsize::new(0));
     let task_finished = Arc::new(tokio::sync::Notify::new());
-    let stream = futures_util::stream::iter(vec![Ok::<_, std::io::Error>((
-        "events".to_string(),
+    let stream = futures_util::stream::iter(vec![Ok::<_, std::io::Error>(Message::new(
+        "events",
         b"payload".to_vec(),
     ))]);
 
@@ -429,8 +429,8 @@ async fn forwarding_task_stops_on_stream_error_receiver_close_and_cancellation()
     drop(receiver);
     let active_tasks = Arc::new(AtomicUsize::new(0));
     let task_finished = Arc::new(tokio::sync::Notify::new());
-    let stream = futures_util::stream::iter(vec![Ok::<_, std::io::Error>((
-        "events".to_string(),
+    let stream = futures_util::stream::iter(vec![Ok::<_, std::io::Error>(Message::new(
+        "events",
         b"payload".to_vec(),
     ))]);
     let task = spawn_forwarding_task(
@@ -443,7 +443,7 @@ async fn forwarding_task_stops_on_stream_error_receiver_close_and_cancellation()
     task.join().await;
 
     let (sender, _receiver) = mpsc::channel(1);
-    let stream = futures_util::stream::iter(vec![Err::<(String, Vec<u8>), _>(
+    let stream = futures_util::stream::iter(vec![Err::<Message<Vec<u8>>, _>(
         std::io::Error::other("stream failed"),
     )]);
     let task = spawn_forwarding_task(
@@ -456,7 +456,7 @@ async fn forwarding_task_stops_on_stream_error_receiver_close_and_cancellation()
     task.join().await;
 
     let (sender, _receiver) = mpsc::channel(1);
-    let stream = futures_util::stream::pending::<Result<(String, Vec<u8>), std::io::Error>>();
+    let stream = futures_util::stream::pending::<Result<Message<Vec<u8>>, std::io::Error>>();
     let task = spawn_forwarding_task(
         "events".to_string(),
         stream,
@@ -477,8 +477,8 @@ async fn forwarding_task_stops_when_cancelled_while_send_is_backpressured() {
         .unwrap();
     let active_tasks = Arc::new(AtomicUsize::new(0));
     let task_finished = Arc::new(tokio::sync::Notify::new());
-    let stream = futures_util::stream::iter(vec![Ok::<_, std::io::Error>((
-        "events".to_string(),
+    let stream = futures_util::stream::iter(vec![Ok::<_, std::io::Error>(Message::new(
+        "events",
         b"payload".to_vec(),
     ))]);
     let task = spawn_forwarding_task(
@@ -549,6 +549,24 @@ fn rabbitmq_config_rejects_at_least_once_delivery() {
     config.base.delivery_guarantee = DeliveryGuarantee::AtLeastOnce;
     let err = config.validate().unwrap_err();
     assert_eq!(err.code(), ErrorCode::InvalidInput);
+}
+
+#[test]
+fn rabbitmq_headers_round_trip_through_properties() {
+    let headers = std::collections::HashMap::from([
+        ("message-id".to_string(), "id-1".to_string()),
+        ("tenant".to_string(), "acme".to_string()),
+    ]);
+    let properties = crate::producer::publish_properties(&headers).unwrap();
+
+    assert_eq!(crate::consumer::headers_from(&properties), headers);
+    let oversized = std::collections::HashMap::from([("x".repeat(256), "v".to_string())]);
+    assert_eq!(
+        crate::producer::publish_properties(&oversized)
+            .unwrap_err()
+            .code(),
+        ErrorCode::InvalidInput
+    );
 }
 
 #[test]

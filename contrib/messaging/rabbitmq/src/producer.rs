@@ -1,10 +1,11 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
 use async_trait::async_trait;
 use lapin::options::BasicPublishOptions;
+use lapin::types::{AMQPValue, FieldTable, ShortString};
 use lapin::{BasicProperties, Channel, Connection};
-use rskit_errors::AppResult;
+use rskit_errors::{AppError, AppResult, ErrorCode};
 use rskit_messaging::{BrokerConfigExt, Event, EventProducer, Message, MessageProducer};
 use tokio::sync::Mutex;
 use tracing::debug;
@@ -67,11 +68,31 @@ impl RabbitMqProducer {
     }
 }
 
+/// Publish properties carrying `headers` as AMQP long strings.
+pub(crate) fn publish_properties(headers: &HashMap<String, String>) -> AppResult<BasicProperties> {
+    if headers.is_empty() {
+        return Ok(BasicProperties::default());
+    }
+    let mut table = FieldTable::default();
+    for (name, value) in headers {
+        let name = ShortString::try_new(name.as_str()).map_err(|error| {
+            AppError::new(
+                ErrorCode::InvalidInput,
+                "RabbitMQ header name exceeds 255 bytes",
+            )
+            .with_cause(error)
+        })?;
+        table.insert(name, AMQPValue::LongString(value.as_str().into()));
+    }
+    Ok(BasicProperties::default().with_headers(table))
+}
+
 #[async_trait]
 impl MessageProducer<Vec<u8>> for RabbitMqProducer {
     async fn send(&self, msg: Message<Vec<u8>>) -> AppResult<()> {
         validate_name("RabbitMQ routing key", &msg.topic)?;
         let routing_key = queue_for(&self.config, &msg.topic)?;
+        let properties = publish_properties(&msg.headers)?;
         let channel = self.channel().await?;
         if self.needs_queue_declare(&routing_key).await {
             declare_queue(&channel, &routing_key, self.config.durable_queues).await?;
@@ -83,7 +104,7 @@ impl MessageProducer<Vec<u8>> for RabbitMqProducer {
                 routing_key.into(),
                 BasicPublishOptions::default(),
                 &msg.payload,
-                BasicProperties::default(),
+                properties,
             )
             .await
             .map_err(publish_failed)?

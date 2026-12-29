@@ -1,6 +1,8 @@
+use std::collections::HashMap;
 use std::time::Duration;
 
 use async_trait::async_trait;
+use rdkafka::message::{Header, OwnedHeaders};
 use rdkafka::producer::{FutureProducer, FutureRecord, Producer};
 use rskit_errors::{AppError, AppResult, ErrorCode};
 use rskit_messaging::{BrokerConfigExt, Event, EventProducer, Message, MessageProducer};
@@ -31,19 +33,36 @@ impl KafkaProducer {
     }
 }
 
+pub(crate) fn record_headers(headers: &HashMap<String, String>) -> OwnedHeaders {
+    headers.iter().fold(
+        OwnedHeaders::new_with_capacity(headers.len()),
+        |record, (key, value)| {
+            record.insert(Header {
+                key,
+                value: Some(value.as_str()),
+            })
+        },
+    )
+}
+
+fn record(msg: &Message<Vec<u8>>) -> FutureRecord<'_, str, Vec<u8>> {
+    let mut record = FutureRecord::to(&msg.topic).payload(&msg.payload);
+    if let Some(key) = msg.key.as_deref() {
+        record = record.key(key);
+    }
+    if !msg.headers.is_empty() {
+        record = record.headers(record_headers(&msg.headers));
+    }
+    record
+}
+
 #[async_trait]
 impl MessageProducer<Vec<u8>> for KafkaProducer {
     async fn send(&self, msg: Message<Vec<u8>>) -> AppResult<()> {
         validate_topic("Kafka topic", &msg.topic)?;
-        let mut record = FutureRecord::to(&msg.topic).payload(&msg.payload);
-        let key_ref;
-        if let Some(ref key) = msg.key {
-            key_ref = key.clone();
-            record = record.key(&key_ref);
-        }
 
         self.producer
-            .send(record, SEND_TIMEOUT)
+            .send(record(&msg), SEND_TIMEOUT)
             .await
             .map_err(|(error, _)| kafka_send_error(&error))?;
 
@@ -57,13 +76,9 @@ impl MessageProducer<Vec<u8>> for KafkaProducer {
         }
         let mut deliveries = Vec::with_capacity(msgs.len());
         for msg in &msgs {
-            let mut record = FutureRecord::to(&msg.topic).payload(&msg.payload);
-            if let Some(key) = msg.key.as_deref() {
-                record = record.key(key);
-            }
             let delivery = self
                 .producer
-                .send_result(record)
+                .send_result(record(msg))
                 .map_err(|(error, _)| kafka_send_error(&error))?;
             deliveries.push(delivery);
         }

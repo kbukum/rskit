@@ -284,7 +284,7 @@ async fn forwarding_task_stops_when_cancelled_while_send_is_backpressured() {
         .unwrap();
     let active_tasks = Arc::new(AtomicUsize::new(0));
     let task_finished = Arc::new(tokio::sync::Notify::new());
-    let deliveries = futures_util::stream::iter([("blocked".to_string(), b"second".to_vec())]);
+    let deliveries = futures_util::stream::iter([Message::new("blocked", b"second".to_vec())]);
 
     let task = spawn_forwarding_task(
         "events".to_string(),
@@ -437,4 +437,28 @@ fn nats_error_helpers_preserve_external_service_context() {
         assert_eq!(error.code(), ErrorCode::ExternalService);
         assert!(error.to_string().contains(message));
     }
+}
+
+#[test]
+fn nats_headers_survive_publish_and_delivery() {
+    let headers = std::collections::HashMap::from([
+        ("message-id".to_string(), "id-1".to_string()),
+        ("tenant".to_string(), "acme".to_string()),
+    ]);
+    let delivered = async_nats::Message {
+        subject: "events".into(),
+        reply: None,
+        payload: "payload".into(),
+        headers: crate::producer::to_headers(&headers).unwrap(),
+        status: None,
+        description: None,
+        length: 0,
+    };
+
+    assert_eq!(crate::consumer::message_from(delivered).headers, headers);
+    let invalid = std::collections::HashMap::from([("bad:name".to_string(), "v".to_string())]);
+    assert_eq!(
+        crate::producer::to_headers(&invalid).unwrap_err().code(),
+        ErrorCode::InvalidInput
+    );
 }

@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::fmt;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -6,8 +7,8 @@ use std::time::Duration;
 use async_trait::async_trait;
 use futures_util::StreamExt;
 use lapin::options::BasicConsumeOptions;
-use lapin::types::FieldTable;
-use lapin::{Channel, Connection};
+use lapin::types::{AMQPValue, FieldTable};
+use lapin::{BasicProperties, Channel, Connection};
 use parking_lot::Mutex as SyncMutex;
 use rskit_errors::{AppError, AppResult, ErrorCode};
 use rskit_messaging::{BrokerConfigExt, Event, EventConsumer, Message, MessageConsumer};
@@ -188,9 +189,46 @@ fn spawn_consumer_task(
     active_tasks: Arc<AtomicUsize>,
     task_finished: Arc<tokio::sync::Notify>,
 ) -> SpawnedTask {
-    let deliveries = consumer
-        .map(|delivery| delivery.map(|delivery| (delivery.routing_key.to_string(), delivery.data)));
+    let deliveries = consumer.map(|delivery| delivery.map(message_from));
     spawn_forwarding_task(topic, deliveries, sender, active_tasks, task_finished)
+}
+
+fn message_from(delivery: lapin::message::Delivery) -> Message<Vec<u8>> {
+    let mut msg = Message::new(delivery.routing_key.to_string(), delivery.data);
+    msg.headers = headers_from(&delivery.properties);
+    msg
+}
+
+/// String headers carried by `properties`; non-textual values that have no faithful string form are skipped.
+pub(crate) fn headers_from(properties: &BasicProperties) -> HashMap<String, String> {
+    let Some(table) = properties.headers() else {
+        return HashMap::new();
+    };
+    table
+        .inner()
+        .iter()
+        .filter_map(|(name, value)| {
+            let value = match value {
+                AMQPValue::LongString(value) => {
+                    String::from_utf8_lossy(value.as_bytes()).into_owned()
+                }
+                AMQPValue::ShortString(value) => value.to_string(),
+                AMQPValue::Boolean(value) => value.to_string(),
+                AMQPValue::ShortShortInt(value) => value.to_string(),
+                AMQPValue::ShortShortUInt(value) => value.to_string(),
+                AMQPValue::ShortInt(value) => value.to_string(),
+                AMQPValue::ShortUInt(value) => value.to_string(),
+                AMQPValue::LongInt(value) => value.to_string(),
+                AMQPValue::LongUInt(value) => value.to_string(),
+                AMQPValue::LongLongInt(value) => value.to_string(),
+                other => {
+                    debug!(header = %name, kind = ?other, "skipping non-textual RabbitMQ header");
+                    return None;
+                }
+            };
+            Some((name.to_string(), value))
+        })
+        .collect()
 }
 
 pub(crate) fn spawn_forwarding_task<S, E>(
@@ -201,7 +239,7 @@ pub(crate) fn spawn_forwarding_task<S, E>(
     task_finished: Arc<tokio::sync::Notify>,
 ) -> SpawnedTask
 where
-    S: futures_util::Stream<Item = Result<(String, Vec<u8>), E>> + Unpin + Send + 'static,
+    S: futures_util::Stream<Item = Result<Message<Vec<u8>>, E>> + Unpin + Send + 'static,
     E: fmt::Display + Send + 'static,
 {
     active_tasks.fetch_add(1, Ordering::SeqCst);
@@ -217,8 +255,8 @@ where
                         warn!(topic = %topic, "RabbitMQ consumer stream ended");
                         break;
                     };
-                    let (routing_key, payload) = match delivery {
-                        Ok(delivery) => delivery,
+                    let delivered = match delivery {
+                        Ok(delivered) => delivered,
                         Err(error) => {
                             warn!(topic = %topic, error = %error, "RabbitMQ consumer stream error");
                             break;
@@ -229,7 +267,7 @@ where
                             debug!(topic = %topic, "RabbitMQ consumer task shutting down");
                             break;
                         }
-                        result = sender.send(Message::new(routing_key, payload)) => {
+                        result = sender.send(delivered) => {
                             if result.is_err() {
                                 debug!(topic = %topic, "RabbitMQ consumer receiver closed");
                                 break;
