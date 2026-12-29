@@ -17,8 +17,17 @@ pub struct InMemoryDiscovery {
 impl InMemoryDiscovery {
     /// Create an empty discovery registry.
     pub fn new() -> Self {
+        Self::with_instances([])
+    }
+
+    /// Create a registry seeded with `instances`, grouped by service name, without needing an async runtime.
+    pub fn with_instances(instances: impl IntoIterator<Item = ServiceInstance>) -> Self {
+        let mut map: HashMap<String, Vec<ServiceInstance>> = HashMap::new();
+        for instance in instances {
+            map.entry(instance.name.clone()).or_default().push(instance);
+        }
         Self {
-            instances: Arc::new(RwLock::new(HashMap::new())),
+            instances: Arc::new(RwLock::new(map)),
         }
     }
 
