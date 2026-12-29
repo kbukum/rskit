@@ -24,6 +24,7 @@ Notable changes, following [Keep a Changelog](https://keepachangelog.com/en/1.1.
 
 ### Fixed
 
+- **Breaking (tool)**: `call_batch` returns one result per call and, with `fail_fast`, aborts calls in flight instead of leaving them running detached; unfinished calls report `Cancelled`. Dropping the batch aborts its calls.
 - **Breaking (stateful)**: expiry sweeps recheck activity after in-flight writes, so a concurrent append is no longer discarded, and writes to a closed accumulator (including handles held across `Manager::close`) fail with `Conflict` instead of landing in a released store.
 - **messaging (nats, rabbitmq)**: closing a consumer no longer underflows the forwarding-task count, so `recv` reports a closed stream instead of waiting; the task-owning buffer is now the shared `rskit_messaging::DeliveryBuffer`, and `close` waits for its tasks.
 - **messaging (kafka, nats, rabbitmq)**: message headers are now published and received instead of being dropped, so `message-id` deduplication works across brokers.
