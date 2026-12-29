@@ -36,3 +36,4 @@ rskit-util = { workspace = true }
 
 [dev-dependencies]
 serde_json = { workspace = true }
+tokio = { workspace = true, features = ["test-util"] }

@@ -4,8 +4,6 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
-use crate::dispatch::DispatchStrategy;
-
 /// Statistics snapshot for the pool.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PoolStats {
@@ -46,8 +44,6 @@ pub struct PoolConfig {
     /// Grace period given to in-flight tasks on shutdown.
     #[serde(with = "rskit_util::time::serde_duration")]
     pub grace_period: Duration,
-    /// Dispatch strategy (reserved for future multi-queue extensions).
-    pub dispatch: DispatchStrategy,
     /// Queue overflow behavior.
     #[serde(rename = "overflow")]
     pub overflow_policy: OverflowPolicy,
@@ -61,7 +57,6 @@ impl Default for PoolConfig {
             queue_size: 256,
             event_buffer: 64,
             grace_period: Duration::from_secs(30),
-            dispatch: DispatchStrategy::RoundRobin,
             overflow_policy: OverflowPolicy::Block,
         }
     }
@@ -168,7 +163,6 @@ mod tests {
             queue_size: 256,
             event_buffer: 64,
             grace_period: Duration::from_secs(3601),
-            dispatch: DispatchStrategy::RoundRobin,
             overflow_policy: OverflowPolicy::Reject,
         };
         let actual = serde_json::to_string_pretty(&config).unwrap();

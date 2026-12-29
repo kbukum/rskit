@@ -11,8 +11,8 @@ use tokio_util::sync::CancellationToken;
 
 use rskit_errors::{AppError, AppResult, ErrorCode};
 use rskit_worker::{
-    Event, EventKind, Handler, Pool, PoolConfig, Progress, ResourceRequirements,
-    RoundRobinDispatcher, Scheduler, SchedulerConfig, TaskBatch, TaskSpec, WorkerScheduler,
+    Event, EventKind, Handler, Pool, PoolConfig, Progress, ResourceRequirements, Scheduler,
+    SchedulerConfig, TaskBatch, TaskSpec, WorkerScheduler,
 };
 
 // ── Shared test handlers ──────────────────────────────────────────────────────
@@ -413,7 +413,7 @@ async fn concurrent_submissions_ten_plus() {
     assert_eq!(counter.load(Ordering::SeqCst), 20);
 }
 
-// ── 9. RoundRobinDispatcher ───────────────────────────────────────────────────
+// ── Pool lifecycle ────────────────────────────────────────────────────────────
 
 #[tokio::test]
 async fn idle_pool_holds_no_permits() {
@@ -445,23 +445,6 @@ async fn dropping_pool_closes_runner() {
     })
     .await
     .unwrap();
-}
-
-#[tokio::test]
-async fn round_robin_dispatcher_cycles() {
-    let dispatcher = RoundRobinDispatcher::new(3);
-    assert_eq!(dispatcher.next(), 0);
-    assert_eq!(dispatcher.next(), 1);
-    assert_eq!(dispatcher.next(), 2);
-    assert_eq!(dispatcher.next(), 0); // wraps around
-    assert_eq!(dispatcher.next(), 1);
-}
-
-#[tokio::test]
-async fn round_robin_dispatcher_zero_slots() {
-    let dispatcher = RoundRobinDispatcher::new(0);
-    // Should not panic, returns 0
-    assert_eq!(dispatcher.next(), 0);
 }
 
 // ── 10. Event factory functions ───────────────────────────────────────────────
