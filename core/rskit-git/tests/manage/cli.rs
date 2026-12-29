@@ -119,7 +119,6 @@ fn cli_remotes_skip_malformed_lines_and_push_force_to_local_remote() {
         Some(&PushOptions {
             force: true,
             refspecs: vec![format!("refs/heads/{branch}:refs/heads/{branch}")],
-            ..Default::default()
         }),
     )
     .expect("forced push to local bare repo should succeed");

@@ -35,6 +35,7 @@ Notable changes, following [Keep a Changelog](https://keepachangelog.com/en/1.1.
 
 ### Security
 
+- **Breaking (git)**: `GitCli` rejects revisions, refs, remotes, refspecs, and config keys that are empty or start with `-`, which git would parse as options (`GitError::InvalidOperand`). The `extra_args` passthrough on every options type is removed.
 - Releases publish to crates.io through trusted publishing from the protected `release` environment; no long-lived registry token is used.
 - **Breaking (time)**: Replace unmaintained `chrono` with `jiff::Timestamp` for UTC timestamps, keeping the RFC 3339 wire format. Reset token generation now reports out-of-range expiry, and API-key rotation uses `jiff::SignedDuration`.
 - Update `libz-sys`, `libsqlite3-sys`, `serde_json` and `url` to patched releases. NATS keeps token and username/password authentication without enabling the unused NKey dependency.

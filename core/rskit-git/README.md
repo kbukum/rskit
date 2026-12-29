@@ -35,4 +35,4 @@ let status = repo.status()?;
 # Ok::<(), rskit_git::AppError>(())
 ```
 
-The CLI backend builds commands with `ProcessSpec::new("git").args(...)` and sets `GIT_TERMINAL_PROMPT=0` to avoid interactive credential prompts in automation. Command failures preserve argv, exit code, stdout/stderr, and truncation metadata.
+The CLI backend builds commands with `ProcessSpec::new("git").args(...)` and sets `GIT_TERMINAL_PROMPT=0` to avoid interactive credential prompts in automation. Revisions, refs, remotes, refspecs, and config keys that are empty or start with `-` are rejected before git runs, because git would parse them as options. `Executor::exec` passes argv unchanged, so never build it from untrusted input. Command failures preserve argv, exit code, stdout/stderr, and truncation metadata.

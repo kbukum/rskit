@@ -7,6 +7,7 @@ use crate::paths::validate_repo_relative_path;
 use crate::read::{IgnoreReader, Inspector};
 use crate::types::{GrepMatch, Oid};
 
+use super::operand::operand;
 use super::{GitCli, parse_oid};
 
 impl IgnoreReader for GitCli {
@@ -32,7 +33,6 @@ impl Inspector for GitCli {
         if opts.long {
             args.push("--long".to_string());
         }
-        args.extend(opts.extra_args);
 
         let refs = args.iter().map(String::as_str).collect::<Vec<_>>();
         let output = self.run(&refs)?;
@@ -40,7 +40,7 @@ impl Inspector for GitCli {
     }
 
     fn rev_parse(&self, revision: &str) -> AppResult<Oid> {
-        let output = self.run(&["rev-parse", revision])?;
+        let output = self.run(&["rev-parse", operand("revision", revision)?])?;
         parse_oid(String::from_utf8_lossy(&output).trim())
     }
 
@@ -58,10 +58,9 @@ impl Inspector for GitCli {
         if opts.line_numbers {
             args.push("-n".to_string());
         }
-        args.extend(opts.extra_args);
         args.push("-e".to_string());
         args.push(pattern.to_string());
-        args.push(revision.to_string());
+        args.push(operand("revision", revision)?.to_string());
         if !opts.pathspecs.is_empty() {
             args.push("--".to_string());
             args.extend(opts.pathspecs);
@@ -78,7 +77,7 @@ impl Inspector for GitCli {
     }
 
     fn show(&self, object: &str) -> AppResult<Vec<u8>> {
-        self.run(&["show", object])
+        self.run(&["show", operand("object", object)?])
     }
 }
 
