@@ -41,13 +41,15 @@ pub struct SupabaseStore {
 }
 
 impl SupabaseStore {
-    /// Create a store with a default [`reqwest::Client`].
+    /// Create a store whose HTTP client never follows redirects, so the service token cannot leave the configured endpoint.
     pub fn new(config: Config) -> AppResult<Self> {
-        Self::new_with_client(config, reqwest::Client::new())
-    }
-
-    /// Create a store with an injected [`reqwest::Client`].
-    pub fn new_with_client(config: Config, client: reqwest::Client) -> AppResult<Self> {
+        let client = reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .map_err(|error| {
+                AppError::new(ErrorCode::Internal, "failed to build Supabase HTTP client")
+                    .with_cause(error)
+            })?;
         validate_config(&config)?;
         let base_url = storage_base_url(&config.endpoint)?;
         Ok(Self {
@@ -444,17 +446,33 @@ mod tests {
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
     fn test_store(server: &MockServer) -> SupabaseStore {
-        SupabaseStore::new_with_client(
-            Config {
-                endpoint: server.uri(),
-                bucket: "assets".into(),
-                prefix: Some("uploads".into()),
-                token: SecretString::new("service-token"),
-                timeout: Duration::from_secs(5),
-            },
-            reqwest::Client::new(),
-        )
+        SupabaseStore::new(Config {
+            endpoint: server.uri(),
+            bucket: "assets".into(),
+            prefix: Some("uploads".into()),
+            token: SecretString::new("service-token"),
+            timeout: Duration::from_secs(5),
+        })
         .unwrap()
+    }
+
+    #[tokio::test]
+    async fn redirects_are_never_followed() {
+        let server = MockServer::start().await;
+        let other = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/storage/v1/object/assets/uploads/file.txt"))
+            .respond_with(
+                ResponseTemplate::new(302)
+                    .insert_header("location", format!("{}/steal", other.uri()).as_str()),
+            )
+            .mount(&server)
+            .await;
+
+        let error = test_store(&server).download("file.txt").await.unwrap_err();
+
+        assert_eq!(error.code(), ErrorCode::ExternalService);
+        assert!(other.received_requests().await.unwrap().is_empty());
     }
 
     #[tokio::test]
@@ -633,16 +651,13 @@ mod tests {
     #[tokio::test]
     async fn connect_failure_maps_to_connection_failed() {
         // Nothing is listening on this port, so the send fails with a connect error.
-        let store = SupabaseStore::new_with_client(
-            Config {
-                endpoint: "http://127.0.0.1:1".into(),
-                bucket: "assets".into(),
-                prefix: None,
-                token: SecretString::new("token"),
-                timeout: Duration::from_secs(5),
-            },
-            reqwest::Client::new(),
-        )
+        let store = SupabaseStore::new(Config {
+            endpoint: "http://127.0.0.1:1".into(),
+            bucket: "assets".into(),
+            prefix: None,
+            token: SecretString::new("token"),
+            timeout: Duration::from_secs(5),
+        })
         .unwrap();
         let err = store.download("file.txt").await.unwrap_err();
         assert_eq!(err.code(), ErrorCode::ConnectionFailed);
@@ -820,16 +835,13 @@ mod tests {
             .respond_with(ResponseTemplate::new(200).set_delay(Duration::from_millis(500)))
             .mount(&server)
             .await;
-        let store = SupabaseStore::new_with_client(
-            Config {
-                endpoint: server.uri(),
-                bucket: "assets".into(),
-                prefix: Some("uploads".into()),
-                token: SecretString::new("token"),
-                timeout: Duration::from_millis(20),
-            },
-            reqwest::Client::new(),
-        )
+        let store = SupabaseStore::new(Config {
+            endpoint: server.uri(),
+            bucket: "assets".into(),
+            prefix: Some("uploads".into()),
+            token: SecretString::new("token"),
+            timeout: Duration::from_millis(20),
+        })
         .unwrap();
         let err = store.download("file.txt").await.unwrap_err();
         assert_eq!(err.code(), ErrorCode::Timeout);

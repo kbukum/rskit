@@ -202,6 +202,31 @@ mod client_transport_behavior {
     }
 
     #[tokio::test]
+    async fn cross_origin_redirects_are_refused_before_custom_credentials_leave() {
+        let origin = MockServer::start().await;
+        let other = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/redirect"))
+            .respond_with(
+                ResponseTemplate::new(302)
+                    .append_header("location", format!("{}/steal", other.uri()).as_str()),
+            )
+            .mount(&origin)
+            .await;
+
+        let config = HttpClientConfig::new()
+            .with_base_url(origin.uri())
+            .with_auth(rskit_httpclient::Auth::api_key("x-api-key", "secret"));
+        let client = HttpClient::new(config).unwrap();
+
+        let error = client.get("/redirect").await.unwrap_err();
+
+        assert_eq!(error.code(), ErrorCode::Forbidden);
+        assert!(error.message().contains("cross-origin redirect"));
+        assert!(other.received_requests().await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
     async fn redirect_limit_rejects_more_than_configured_hops() {
         let mock_server = MockServer::start().await;
 
