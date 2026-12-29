@@ -9,7 +9,7 @@ mod tests;
 mod traits;
 mod upload;
 
-pub use key::prefixed_key;
+pub use key::{prefixed_key, unprefixed_key};
 pub use local::{LocalStore, LocalStoreConfig};
 pub use model::{DEFAULT_CONTENT_TYPE, StoredFile, content_type_or_default};
 pub use registry::{StorageConfig, StorageFactory, StorageRegistry, register_local};

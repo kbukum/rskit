@@ -13,7 +13,7 @@ use rskit_errors::{AppError, AppResult, ErrorCode};
 use rskit_storage::FileSource;
 use rskit_storage::store::{
     FileStore, StorageConfig, StorageFactory, StorageRegistry, StoredFile, UploadOptions,
-    content_type_or_default, prefixed_key,
+    content_type_or_default, prefixed_key, unprefixed_key,
 };
 use serde::{Deserialize, Serialize};
 use tokio::sync::OnceCell;
@@ -287,24 +287,38 @@ where
         })?;
 
         let clients = self.clients().await?;
-        let mut request = clients
-            .control
-            .list_objects()
-            .set_parent(self.bucket_resource())
-            .set_prefix(full_prefix);
-        if let Some(max_results) = max_results {
-            request = request.set_page_size(max_results);
-        }
-        let resp = request
-            .send()
-            .await
-            .map_err(|e| AppError::new(ErrorCode::Internal, format!("GCS list failed: {e}")))?;
+        let mut items = Vec::new();
+        let mut token = String::new();
+        loop {
+            let remaining = max_results
+                .map(|max| max.saturating_sub(i32::try_from(items.len()).unwrap_or(i32::MAX)));
+            if remaining == Some(0) {
+                break;
+            }
+            let mut request = clients
+                .control
+                .list_objects()
+                .set_parent(self.bucket_resource())
+                .set_prefix(full_prefix.clone())
+                .set_page_token(token);
+            if let Some(remaining) = remaining {
+                request = request.set_page_size(remaining);
+            }
+            let resp = request
+                .send()
+                .await
+                .map_err(|e| AppError::new(ErrorCode::Internal, format!("GCS list failed: {e}")))?;
 
-        let items = resp
-            .objects
-            .into_iter()
-            .map(|obj| stored_file_from_object(obj.name.clone(), obj))
-            .collect::<AppResult<Vec<_>>>()?;
+            for obj in resp.objects {
+                let key = unprefixed_key(self.config.prefix.as_deref(), &obj.name);
+                items.push(stored_file_from_object(key, obj)?);
+            }
+            token = resp.next_page_token;
+            if token.is_empty() {
+                break;
+            }
+        }
+        items.truncate(limit.unwrap_or(usize::MAX));
 
         Ok(items)
     }
@@ -438,11 +452,22 @@ mod tests {
         ) -> google_cloud_storage::Result<Response<ListObjectsResponse>> {
             assert_eq!(req.parent, "projects/_/buckets/test-bucket");
             assert_eq!(req.prefix, "assets/logs");
-            assert_eq!(req.page_size, 2);
-            let response = ListObjectsResponse::new().set_objects([
-                object("assets/logs/a.txt", 1, "text/plain", []),
-                object("assets/logs/b.txt", 2, "text/plain", [("kind", "log")]),
-            ]);
+            let response = if req.page_token.is_empty() {
+                ListObjectsResponse::new()
+                    .set_objects([
+                        object("assets/logs/a.txt", 1, "text/plain", []),
+                        object("assets/logs/b.txt", 2, "text/plain", [("kind", "log")]),
+                    ])
+                    .set_next_page_token("page-2")
+            } else {
+                assert_eq!(req.page_token, "page-2");
+                ListObjectsResponse::new().set_objects([object(
+                    "assets/logs/c.txt",
+                    3,
+                    "text/plain",
+                    [],
+                )])
+            };
             Ok(Response::from(response))
         }
     }
@@ -643,8 +668,12 @@ mod tests {
 
         let listed = store.list("logs", Some(2)).await.unwrap();
         assert_eq!(listed.len(), 2);
-        assert_eq!(listed[0].key, "assets/logs/a.txt");
+        assert_eq!(listed[0].key, "logs/a.txt");
         assert_eq!(listed[1].size, 2);
+
+        let all = store.list("logs", None).await.unwrap();
+        let keys: Vec<&str> = all.iter().map(|item| item.key.as_str()).collect();
+        assert_eq!(keys, ["logs/a.txt", "logs/b.txt", "logs/c.txt"]);
     }
 
     #[tokio::test]
