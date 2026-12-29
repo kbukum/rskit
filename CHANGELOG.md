@@ -24,6 +24,7 @@ Notable changes, following [Keep a Changelog](https://keepachangelog.com/en/1.1.
 
 ### Fixed
 
+- **Breaking (resilience)**: a cancelled half-open probe frees its slot instead of wedging the circuit breaker, results from calls admitted before a state change are ignored, and client errors (not found, invalid input, unauthorized, and similar) and cancellations no longer trip it. `CbConfig` gains `failure_if` to override which errors count.
 - **Breaking (server)**: the gRPC server serves every added service instead of only the last one, and `start` fails on bind, TLS, reflection, or duplicate-name errors instead of reporting success. TLS no longer panics when several rustls providers are compiled.
 - **Breaking (logging)**: `init_logging*` installs the process-wide subscriber instead of a thread-local default, so events from other threads and tasks are no longer lost. A second install is an error, `init_logging_env` returns a `Result`, the guard only flushes exporters, `init_logging` now applies `cfg.sampling`, and `build_dispatch` builds a subscriber for scoped use.
 - **bench**: semantic similarity rejects empty or dimension-inconsistent provider embeddings instead of scoring them as zero similarity.
