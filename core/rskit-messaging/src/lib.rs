@@ -27,6 +27,8 @@ pub mod batch;
 pub mod bridge;
 /// Broker configuration types and policy enums.
 pub mod config;
+/// Task-owning delivery buffer for stream-based broker consumers.
+pub mod delivery;
 pub mod errors;
 pub mod event;
 pub mod event_publisher;
@@ -50,6 +52,7 @@ pub use config::{
     BrokerConfig, BrokerConfigExt, BrokerConfigOverrides, CommitStrategy, DeliveryGuarantee,
     DlqPolicy,
 };
+pub use delivery::DeliveryBuffer;
 pub use errors::{ErrorClassifier, NoopErrorClassifier};
 pub use event::Event;
 pub use event_publisher::EventPublisher;

@@ -19,7 +19,6 @@ workspace = true
 [dependencies]
 rskit-errors.workspace = true
 rskit-messaging.workspace = true
-rskit-stream.workspace = true
 async-trait     = { workspace = true }
 futures-util    = { workspace = true }
 lapin           = { workspace = true }
