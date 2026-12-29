@@ -15,6 +15,7 @@ rskit is a library: callers own deployment, so these items cover what the crates
 | Root-confined paths cannot escape | `rejects_existing_paths_outside_root` (`rskit-fs` path tests) |
 | Archive extraction rejects traversal and symlinks | `extract_tar_gz_rejects_a_traversal_member` and the symlink cases (`rskit-fs` archive tests) |
 | Archive extraction drops setuid, setgid, and shared write bits | `extraction_drops_special_and_shared_write_bits` (`rskit-fs`) |
+| Credential headers never follow a redirect to another origin | `cross_origin_redirects_are_refused_before_custom_credentials_leave` (`rskit-httpclient`), `redirects_are_never_followed` (`rskit-storage-supabase`) |
 
 ## Authentication, authorization, and secrets
 

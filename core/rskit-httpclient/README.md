@@ -92,6 +92,7 @@ let resp = client.send(
 `HttpClientConfig` applies safe transport defaults:
 
 - redirects are capped by `max_redirects` (default: 5)
+- redirects to another origin (scheme, host, or port) are refused with `Forbidden`, so custom credential headers never follow them
 - response bodies are capped by `max_response_body_bytes` (default: 10 MiB)
 - `DestinationPolicy` validates initial request URLs and redirect targets
 - link-local address literals and common cloud metadata endpoints are blocked by default

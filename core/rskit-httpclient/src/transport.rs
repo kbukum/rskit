@@ -24,6 +24,16 @@ pub(crate) fn redirect_policy(config: &HttpClientConfig) -> reqwest::redirect::P
         if let Err(error) = destination_policy.validate(attempt.url()) {
             return attempt.error(error);
         }
+        // reqwest only strips standard credential headers, so a custom key header would follow to another origin.
+        if attempt
+            .previous()
+            .first()
+            .is_some_and(|initial| initial.origin() != attempt.url().origin())
+        {
+            return attempt.error(AppError::forbidden(
+                "refused cross-origin redirect; call the target origin directly",
+            ));
+        }
         attempt.follow()
     })
 }

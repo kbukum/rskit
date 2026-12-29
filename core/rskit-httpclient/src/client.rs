@@ -51,12 +51,6 @@ impl HttpClient {
         Ok(Self { client, config })
     }
 
-    /// Wraps an existing reqwest client with canonical configuration metadata.
-    #[must_use]
-    pub fn from_parts(config: HttpClientConfig, client: Client) -> Self {
-        Self { client, config }
-    }
-
     /// Gets the configuration.
     pub fn config(&self) -> &HttpClientConfig {
         &self.config
@@ -296,11 +290,11 @@ mod tests {
     }
 
     #[test]
-    fn from_parts_preserves_config_and_debug_uses_redacted_config() {
+    fn debug_uses_redacted_config() {
         let config = HttpClientConfig::new()
             .with_base_url("https://api.example.com")
             .with_auth(crate::Auth::bearer("secret-token"));
-        let client = HttpClient::from_parts(config, reqwest::Client::new());
+        let client = HttpClient::new(config).unwrap();
 
         assert_eq!(
             client.config().base_url.as_deref(),
