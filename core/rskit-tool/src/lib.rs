@@ -15,7 +15,7 @@ pub mod io;
 pub mod registry;
 pub mod result;
 
-pub use callable::Callable;
+pub use callable::{Callable, with_annotations};
 pub use context::Context;
 pub use definition::{Annotations, Definition, ExecutionHint};
 pub use envelope::{
@@ -29,7 +29,7 @@ pub use hitl::{
     denied_error,
 };
 pub use io::{ToolInput, ToolMetadata, ToolOutput, ToolSchema};
-pub use registry::{BatchOptions, Registry};
+pub use registry::{BatchOptions, PreparedCall, Registry};
 pub use result::{ToolResult, error_result, json_result, text_result};
 
 #[cfg(test)]

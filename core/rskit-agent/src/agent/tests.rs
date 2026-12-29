@@ -7,7 +7,7 @@ use futures::{Stream, StreamExt};
 use rskit_ai::Capabilities;
 use rskit_ai::StreamEventRef;
 use rskit_ai::chat::count_tokens_approx;
-use rskit_errors::AppError;
+use rskit_errors::{AppError, AppResult};
 use rskit_hook::{HookError, HookRegistry};
 use rskit_llm::provider::Provider;
 use rskit_llm::types::{
@@ -73,12 +73,12 @@ impl rskit_provider::RequestResponse<CompletionRequest, CompletionResponse> for 
 impl Provider for MockProvider {
     async fn complete(&self, _request: CompletionRequest) -> Result<CompletionResponse, AppError> {
         let idx = self.call_count.fetch_add(1, Ordering::SeqCst) as usize;
-        if idx < self.responses.len() {
-            Ok(self.responses[idx].clone())
-        } else {
-            // Return last response for any additional calls
-            Ok(self.responses.last().unwrap().clone())
-        }
+        // Return the last response for any additional calls; an empty script fails.
+        self.responses
+            .get(idx)
+            .or_else(|| self.responses.last())
+            .cloned()
+            .ok_or_else(|| AppError::service_unavailable("mock"))
     }
 
     async fn stream(
@@ -183,8 +183,9 @@ async fn test_agent_max_turns() {
 }
 
 #[tokio::test]
+#[allow(clippy::too_many_lines)]
 async fn test_agent_with_tool() {
-    use rskit_tool::{from_fn, text_result};
+    use rskit_tool::{Annotations, from_fn, text_result, with_annotations};
     use schemars::JsonSchema;
     use serde::Deserialize;
 
@@ -198,7 +199,7 @@ async fn test_agent_with_tool() {
     let attempts = Arc::new(AtomicU32::new(0));
     let attempts_for_tool = Arc::clone(&attempts);
     registry
-        .register(
+        .register(with_annotations(
             from_fn(
                 "add",
                 "Add two numbers",
@@ -215,7 +216,11 @@ async fn test_agent_with_tool() {
                 },
             )
             .unwrap(),
-        )
+            Annotations {
+                idempotent_hint: Some(true),
+                ..Annotations::default()
+            },
+        ))
         .unwrap();
 
     // First call: model requests tool
@@ -509,7 +514,7 @@ async fn test_agent_stream() {
     );
 
     let stream = agent.stream(vec![types::user("hi")]);
-    let events: Vec<AgentEvent> = stream.collect().await;
+    let events: Vec<AgentEvent> = stream.map(Result::unwrap).collect().await;
     assert_eq!(events.len(), 3);
     assert!(matches!(
         events.first(),
@@ -532,6 +537,18 @@ async fn test_agent_stream() {
         events.last(),
         Some(AgentEvent::RunComplete { .. })
     ));
+}
+
+#[tokio::test]
+async fn stream_reports_a_provider_failure_instead_of_completing() {
+    let agent = Agent::new(
+        Arc::new(MockProvider::new(Vec::new())),
+        AgentConfig::default(),
+    );
+
+    let events: Vec<AppResult<AgentEvent>> = agent.stream(vec![types::user("hi")]).collect().await;
+
+    assert!(matches!(events.last(), Some(Err(_))));
 }
 
 #[tokio::test]
