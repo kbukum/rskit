@@ -24,6 +24,7 @@ Notable changes, following [Keep a Changelog](https://keepachangelog.com/en/1.1.
 
 ### Fixed
 
+- **messaging**: deduplication remembers a `message-id` only after it is handled successfully, so a failed or cancelled message is processed again on redelivery, and a concurrent duplicate waits for the outcome instead of being acknowledged early.
 - **discovery**: the built-in `static` provider no longer panics on a current-thread runtime or outside one; `InMemoryDiscovery::with_instances` seeds a registry synchronously.
 - **Breaking (component, bootstrap)**: cancelled startup fails with `Cancelled` instead of returning success, interrupted or panicked components are stopped, started ones are rolled back, and the caller's token is no longer cancelled by a failure. A failure also stops dispatching further components, and `start_all_concurrent` now rejects components that are already starting or stopping. A shutdown request during app startup rolls startup back.
 - **Breaking (bootstrap)**: `SIGTERM` now shuts apps down gracefully like `SIGINT`, including during startup, and `stop` cancels the shutdown token. `run_task` waits up to the graceful timeout for the task to finish after shutdown is requested instead of dropping it at once, and returns a timeout error if it does not.

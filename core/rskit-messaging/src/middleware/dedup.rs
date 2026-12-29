@@ -2,10 +2,13 @@
 
 use std::collections::HashMap;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use async_trait::async_trait;
+use parking_lot::Mutex;
 use rskit_errors::AppResult;
+use tokio::sync::watch;
+use tokio::time::Instant;
 
 use crate::handler::{HandlerMiddleware, MessageHandler};
 use crate::message::Message;
@@ -13,9 +16,9 @@ use crate::message::Message;
 /// Configuration for the deduplication middleware.
 #[derive(Debug, Clone)]
 pub struct DedupConfig {
-    /// Maximum number of message IDs to track.
+    /// Maximum number of handled message IDs to remember.
     pub window_size: usize,
-    /// Time-to-live for tracked IDs; entries older than this are purged.
+    /// How long a handled ID is remembered.
     pub ttl: Duration,
 }
 
@@ -30,19 +33,25 @@ impl Default for DedupConfig {
 
 /// Create a deduplication middleware.
 ///
-/// Messages that carry a `message-id` header are tracked.
-/// If a duplicate ID arrives within the configured TTL window it is silently dropped.
-/// Messages without a `message-id` header are always forwarded.
+/// An ID carried in the `message-id` header is remembered once the message is handled successfully, and later duplicates within the TTL window are dropped. A duplicate of a message still being handled waits for that outcome. A failed or cancelled handling is forgotten, so redelivery is processed. Messages without the header are always forwarded.
 pub fn dedup<T: Send + Sync + 'static>(config: DedupConfig) -> impl HandlerMiddleware<T> {
     DedupMiddleware {
         config,
-        seen: Arc::new(parking_lot::Mutex::new(HashMap::new())),
+        seen: Arc::new(Mutex::new(HashMap::new())),
     }
+}
+
+type Seen = Arc<Mutex<HashMap<String, Tracked>>>;
+
+enum Tracked {
+    /// Resolves (by the sender dropping) when handling finishes either way.
+    InFlight(watch::Receiver<()>),
+    Done(Instant),
 }
 
 struct DedupMiddleware {
     config: DedupConfig,
-    seen: Arc<parking_lot::Mutex<HashMap<String, Instant>>>,
+    seen: Seen,
 }
 
 impl<T: Send + Sync + 'static> HandlerMiddleware<T> for DedupMiddleware {
@@ -55,43 +64,106 @@ impl<T: Send + Sync + 'static> HandlerMiddleware<T> for DedupMiddleware {
     }
 }
 
+/// Ownership of an in-flight ID; dropping it without [`Claim::complete`] forgets the ID.
+struct Claim {
+    seen: Seen,
+    id: Option<String>,
+    _finished: watch::Sender<()>,
+}
+
+impl Claim {
+    fn complete(mut self, window_size: usize) {
+        let Some(id) = self.id.take() else { return };
+        let mut seen = self.seen.lock();
+        seen.remove(&id);
+        let mut done: Vec<(Instant, String)> = seen
+            .iter()
+            .filter_map(|(id, tracked)| match tracked {
+                Tracked::Done(at) => Some((*at, id.clone())),
+                Tracked::InFlight(_) => None,
+            })
+            .collect();
+        if done.len() >= window_size {
+            done.sort_unstable();
+            let excess = done.len() + 1 - window_size;
+            for (_, oldest) in done.into_iter().take(excess) {
+                seen.remove(&oldest);
+            }
+        }
+        seen.insert(id, Tracked::Done(Instant::now()));
+    }
+}
+
+impl Drop for Claim {
+    fn drop(&mut self) {
+        if let Some(id) = self.id.take() {
+            self.seen.lock().remove(&id);
+        }
+    }
+}
+
+enum Admission {
+    Owned(Claim),
+    Pending(watch::Receiver<()>),
+    Duplicate,
+}
+
 struct DedupHandler<T: Send + Sync + 'static> {
     config: DedupConfig,
-    seen: Arc<parking_lot::Mutex<HashMap<String, Instant>>>,
+    seen: Seen,
     next: Arc<dyn MessageHandler<T>>,
+}
+
+impl<T: Send + Sync + 'static> DedupHandler<T> {
+    fn admit(&self, id: &str) -> Admission {
+        let mut seen = self.seen.lock();
+        let now = Instant::now();
+        seen.retain(|_, tracked| match tracked {
+            Tracked::Done(at) => now.duration_since(*at) < self.config.ttl,
+            Tracked::InFlight(_) => true,
+        });
+        let admission = match seen.get(id) {
+            Some(Tracked::Done(_)) => Admission::Duplicate,
+            Some(Tracked::InFlight(finished)) => Admission::Pending(finished.clone()),
+            None => {
+                let (sender, finished) = watch::channel(());
+                seen.insert(id.to_owned(), Tracked::InFlight(finished));
+                Admission::Owned(Claim {
+                    seen: Arc::clone(&self.seen),
+                    id: Some(id.to_owned()),
+                    _finished: sender,
+                })
+            }
+        };
+        drop(seen);
+        admission
+    }
 }
 
 #[async_trait]
 impl<T: Send + Sync + 'static> MessageHandler<T> for DedupHandler<T> {
     async fn handle(&self, msg: Message<T>) -> AppResult<()> {
-        if let Some(id) = msg.headers.get("message-id") {
-            let mut seen = self.seen.lock();
-            let now = Instant::now();
-
-            // Purge expired entries.
-            seen.retain(|_, ts| now.duration_since(*ts) < self.config.ttl);
-
-            if seen.contains_key(id) {
-                ::tracing::debug!(message_id = %id, "duplicate message skipped");
-                return Ok(());
-            }
-
-            // Enforce window size by evicting the oldest entry.
-            while seen.len() >= self.config.window_size {
-                let oldest = seen
-                    .iter()
-                    .min_by_key(|(_, ts)| *ts)
-                    .map(|(k, _)| k.clone());
-                if let Some(key) = oldest {
-                    seen.remove(&key);
-                } else {
-                    break;
+        let Some(id) = msg.headers.get("message-id").cloned() else {
+            return self.next.handle(msg).await;
+        };
+        let claim = loop {
+            match self.admit(&id) {
+                Admission::Owned(claim) => break claim,
+                Admission::Pending(mut finished) => {
+                    // The owner never sends; `changed` returns once it drops the sender.
+                    let _ = finished.changed().await;
+                }
+                Admission::Duplicate => {
+                    ::tracing::debug!(message_id = %id, "duplicate message skipped");
+                    return Ok(());
                 }
             }
-
-            seen.insert(id.clone(), now);
+        };
+        let result = self.next.handle(msg).await;
+        if result.is_ok() {
+            claim.complete(self.config.window_size);
         }
-        self.next.handle(msg).await
+        result
     }
 }
 
@@ -111,6 +183,71 @@ mod tests {
                 Ok(())
             }
         }))
+    }
+
+    fn fail_first(
+        counter: &Arc<AtomicU32>,
+        release: &Arc<tokio::sync::Notify>,
+    ) -> Arc<dyn MessageHandler<String>> {
+        let (c, release) = (counter.clone(), release.clone());
+        chain_handlers(
+            Arc::new(FnHandler::new(move |_msg: Message<String>| {
+                let (c, release) = (c.clone(), release.clone());
+                async move {
+                    if c.fetch_add(1, Ordering::SeqCst) == 0 {
+                        release.notified().await;
+                        return Err(rskit_errors::AppError::service_unavailable("store"));
+                    }
+                    Ok(())
+                }
+            })),
+            &[Arc::new(dedup(DedupConfig::default())) as Arc<dyn HandlerMiddleware<String>>],
+        )
+    }
+
+    fn with_id(body: &str) -> Message<String> {
+        Message::new("t", body.to_string()).with_header("message-id", "id-1")
+    }
+
+    #[tokio::test]
+    async fn redelivery_after_a_failure_is_processed() {
+        let counter = Arc::new(AtomicU32::new(0));
+        let release = Arc::new(tokio::sync::Notify::new());
+        release.notify_one();
+        let handler = fail_first(&counter, &release);
+
+        handler.handle(with_id("a")).await.unwrap_err();
+        handler.handle(with_id("a")).await.unwrap();
+        handler.handle(with_id("a")).await.unwrap();
+
+        assert_eq!(counter.load(Ordering::SeqCst), 2);
+    }
+
+    #[tokio::test]
+    async fn concurrent_duplicate_waits_for_the_first_outcome() {
+        let counter = Arc::new(AtomicU32::new(0));
+        let release = Arc::new(tokio::sync::Notify::new());
+        let handler = fail_first(&counter, &release);
+
+        let first = tokio::spawn({
+            let handler = handler.clone();
+            async move { handler.handle(with_id("a")).await }
+        });
+        tokio::task::yield_now().await;
+        let second = tokio::spawn({
+            let handler = handler.clone();
+            async move { handler.handle(with_id("a")).await }
+        });
+        tokio::task::yield_now().await;
+        assert!(
+            !second.is_finished(),
+            "a duplicate must not be acknowledged early"
+        );
+
+        release.notify_one();
+        first.await.unwrap().unwrap_err();
+        second.await.unwrap().unwrap();
+        assert_eq!(counter.load(Ordering::SeqCst), 2);
     }
 
     #[tokio::test]
