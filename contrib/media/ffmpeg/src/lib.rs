@@ -12,6 +12,7 @@ mod config;
 mod error;
 mod executor;
 mod filter_map;
+mod filtergraph;
 mod hw_accel;
 mod paths;
 mod probe;

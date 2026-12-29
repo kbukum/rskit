@@ -1,9 +1,21 @@
 //! Compiler for the `Transcode` operation (output configuration).
 
-use rskit_errors::AppResult;
+use rskit_errors::{AppError, AppResult};
 use rskit_media::output::{Bitrate, EncodingSpeed, OutputConfig, Quality, StreamingConfig};
 
 use super::CompileContext;
+
+/// `OutputConfig::extra` keys that cannot name a file or add a filtergraph.
+const SAFE_EXTRA_OPTIONS: [&str; 8] = [
+    "bf",
+    "bufsize",
+    "g",
+    "keyint_min",
+    "movflags",
+    "pix_fmt",
+    "sc_threshold",
+    "tune",
+];
 
 pub(crate) fn compile_transcode(ctx: &mut CompileContext, config: &OutputConfig) -> AppResult<()> {
     if let Some(video) = &config.video {
@@ -139,6 +151,12 @@ pub(crate) fn compile_transcode(ctx: &mut CompileContext, config: &OutputConfig)
     }
 
     for (k, v) in &config.extra {
+        if !ctx.config.raw_passthrough && !SAFE_EXTRA_OPTIONS.contains(&k.as_str()) {
+            return Err(AppError::invalid_input(
+                "extra",
+                format!("output option {k:?} requires Config::with_raw_passthrough"),
+            ));
+        }
         ctx.cmd.output_opts.extend([format!("-{k}"), v.clone()]);
     }
 
@@ -166,9 +184,14 @@ pub(crate) fn compile_transcode(ctx: &mut CompileContext, config: &OutputConfig)
                     }
                 }
                 if let Some(seg_fn) = &hls.segment_filename {
-                    ctx.cmd
-                        .output_opts
-                        .extend(["-hls_segment_filename".into(), seg_fn.clone()]);
+                    let seg_fn = crate::paths::confine_output_path(
+                        ctx.config,
+                        std::path::Path::new(seg_fn),
+                    )?;
+                    ctx.cmd.output_opts.extend([
+                        "-hls_segment_filename".into(),
+                        seg_fn.to_string_lossy().into_owned(),
+                    ]);
                 }
             }
             StreamingConfig::Dash(dash) => {
@@ -188,6 +211,15 @@ pub(crate) fn compile_transcode(ctx: &mut CompileContext, config: &OutputConfig)
                 }
             }
             StreamingConfig::Rtmp(rtmp) => {
+                if !["rtmp://", "rtmps://"]
+                    .iter()
+                    .any(|scheme| rtmp.url.starts_with(scheme))
+                {
+                    return Err(AppError::invalid_input(
+                        "rtmp url",
+                        "must start with rtmp:// or rtmps://",
+                    ));
+                }
                 ctx.cmd.output_opts.extend(["-f".into(), "flv".into()]);
                 ctx.cmd
                     .output_opts

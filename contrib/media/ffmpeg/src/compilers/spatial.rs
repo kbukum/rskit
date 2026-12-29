@@ -4,6 +4,7 @@ use rskit_errors::AppResult;
 use rskit_media::ops::{CropRegion, FlipDirection, PadOp, ResizeMode, ResizeOp, Rotation};
 
 use super::CompileContext;
+use crate::filtergraph::color;
 
 pub(crate) fn compile_resize(ctx: &mut CompileContext, op: &ResizeOp) -> AppResult<()> {
     let (w, h) = (op.resolution.width, op.resolution.height);
@@ -56,7 +57,9 @@ pub(crate) fn compile_flip(ctx: &mut CompileContext, dir: &FlipDirection) -> App
 pub(crate) fn compile_pad(ctx: &mut CompileContext, pad: &PadOp) -> AppResult<()> {
     ctx.cmd.video_filters.push(format!(
         "pad={}:{}:(ow-iw)/2:(oh-ih)/2:{}",
-        pad.width, pad.height, pad.color,
+        pad.width,
+        pad.height,
+        color(&pad.color)?,
     ));
     Ok(())
 }

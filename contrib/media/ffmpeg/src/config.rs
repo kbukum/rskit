@@ -63,6 +63,11 @@ pub struct FfmpegConfig {
     /// forcing FFmpeg to use this specific decoder instead of the default one.
     #[serde(default)]
     pub(crate) input_video_decoder: Option<String>,
+    /// Whether operations may pass raw filtergraph text and arbitrary output options to FFmpeg.
+    ///
+    /// Raw text can read any file the process can, ignoring `path_root`, so enable this only when every operation comes from trusted code.
+    #[serde(default)]
+    pub(crate) raw_passthrough: bool,
 }
 
 fn default_hw_accel_fallback() -> bool {
@@ -95,11 +100,21 @@ impl Default for FfmpegConfig {
             max_retries: 1,
             max_stderr_lines: 100,
             input_video_decoder: None,
+            raw_passthrough: false,
         }
     }
 }
 
 impl FfmpegConfig {
+    /// Allow unknown filter names as raw filtergraph text and any `OutputConfig::extra` option.
+    ///
+    /// Only for operations built by trusted code: raw text bypasses `path_root`.
+    #[must_use]
+    pub fn with_raw_passthrough(mut self) -> Self {
+        self.raw_passthrough = true;
+        self
+    }
+
     /// Override the path to the `ffmpeg` binary.
     #[must_use]
     pub fn with_ffmpeg_path(mut self, path: impl Into<PathBuf>) -> Self {

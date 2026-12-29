@@ -568,7 +568,7 @@ fn overlay_positions_compile_all_coordinate_variants() {
                 x: "main_w-overlay_w-5".into(),
                 y: "main_h-overlay_h-5".into(),
             },
-            "main_w-overlay_w-5:main_h-overlay_h-5",
+            "x=main_w-overlay_w-5:y=main_h-overlay_h-5",
         ),
     ] {
         let args = compile_args(&[MediaOp::Overlay(OverlayOp {

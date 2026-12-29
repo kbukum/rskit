@@ -95,6 +95,8 @@ pub fn deinterlace() -> Filter {
 }
 
 /// Pass a raw FFmpeg video filter string.
+///
+/// Backends treat raw filters as trusted input and may reject them unless explicitly allowed.
 pub fn custom_video(raw: impl Into<String>) -> Filter {
     Filter {
         name: raw.into(),
@@ -156,6 +158,8 @@ pub fn compressor(threshold: f32, ratio: f32) -> Filter {
 }
 
 /// Pass a raw FFmpeg audio filter string.
+///
+/// Backends treat raw filters as trusted input and may reject them unless explicitly allowed.
 pub fn custom_audio(raw: impl Into<String>) -> Filter {
     Filter {
         name: raw.into(),

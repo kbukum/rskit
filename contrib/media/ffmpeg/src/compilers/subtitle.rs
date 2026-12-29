@@ -4,6 +4,7 @@ use rskit_errors::AppResult;
 use rskit_media::{ops::SubtitleConfig, subtitle::SubtitleTrack};
 
 use super::CompileContext;
+use crate::filtergraph::escape_value;
 
 const MAX_SUBTITLE_BYTES: u64 = 1024 * 1024;
 
@@ -25,10 +26,9 @@ pub(crate) fn compile_burn_subtitles(
         )
     })?;
     let path_str = temp.path().to_string_lossy().replace('\\', "/");
-    let escaped = path_str.replace(':', "\\:").replace("'", "\\'");
     ctx.cmd
         .video_filters
-        .push(format!("subtitles=filename={escaped}"));
+        .push(format!("subtitles=filename={}", escape_value(&path_str)?));
     ctx.cmd.temp_files.push(temp);
     Ok(())
 }
@@ -65,10 +65,9 @@ pub(crate) fn compile_add_subtitles(
         )
     })?;
     let path_str = temp.path().to_string_lossy().replace('\\', "/");
-    let escaped = path_str.replace(':', "\\:").replace("'", "\\'");
     ctx.cmd
         .video_filters
-        .push(format!("subtitles=filename={escaped}"));
+        .push(format!("subtitles=filename={}", escape_value(&path_str)?));
     ctx.cmd.temp_files.push(temp);
     Ok(())
 }

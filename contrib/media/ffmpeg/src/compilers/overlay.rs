@@ -6,18 +6,19 @@ use rskit_storage::FileSource;
 
 use super::CompileContext;
 use crate::command::FfmpegInput;
+use crate::filtergraph::{color, escape_value};
 
 pub(crate) fn compile_add_overlay(ctx: &mut CompileContext, cfg: &OverlayConfig) -> AppResult<()> {
     match &cfg.overlay_type {
         OverlayType::Text(text_cfg) => {
             let fontsize = text_cfg.font_size.unwrap_or(24);
-            let color = text_cfg.color.as_deref().unwrap_or("white");
+            let fontcolor = color(text_cfg.color.as_deref().unwrap_or("white"))?;
             let x = format!("(W*{})", cfg.position.x);
             let y = format!("(H*{})", cfg.position.y);
-            let escaped_text = text_cfg.text.replace(':', "\\:").replace("'", "\\'");
+            let text = escape_value(&text_cfg.text)?;
             let mut filter = format!(
-                "drawtext=text='{escaped_text}':fontsize={fontsize}\
-                 :fontcolor={color}:x={x}:y={y}",
+                "drawtext=text={text}:expansion=none:fontsize={fontsize}\
+                 :fontcolor={fontcolor}:x={x}:y={y}",
             );
             if let Some(range) = &cfg.time_range {
                 let start = range.start.as_seconds();
@@ -83,7 +84,7 @@ mod tests {
         .unwrap();
 
         let filter = cmd.video_filters.join(",");
-        assert!(filter.contains("drawtext=text='speaker\\: \\'one\\''"));
+        assert!(filter.contains(r"drawtext=text=speaker\\: \\\'one\\\':expansion=none"));
         assert!(filter.contains("fontsize=32"));
         assert!(filter.contains("fontcolor=yellow"));
         assert!(filter.contains(":x=(W*0.25):y=(H*0.75)"));
