@@ -1,9 +1,10 @@
+use std::collections::HashMap;
 use std::time::Duration;
 
-use async_nats::Client;
+use async_nats::{Client, HeaderMap, HeaderName, HeaderValue};
 use async_trait::async_trait;
 use bytes::Bytes;
-use rskit_errors::AppResult;
+use rskit_errors::{AppError, AppResult, ErrorCode};
 use rskit_messaging::{BrokerConfigExt, Event, EventProducer, Message, MessageProducer};
 use tokio::sync::Mutex;
 use tracing::debug;
@@ -43,16 +44,43 @@ impl NatsProducer {
     }
 }
 
+/// NATS headers for `headers`, or `None` when there are none.
+pub(crate) fn to_headers(headers: &HashMap<String, String>) -> AppResult<Option<HeaderMap>> {
+    if headers.is_empty() {
+        return Ok(None);
+    }
+    let invalid = |name: &str| {
+        AppError::new(
+            ErrorCode::InvalidInput,
+            format!("invalid NATS header {name:?}"),
+        )
+    };
+    let mut map = HeaderMap::new();
+    for (name, value) in headers {
+        let header: HeaderName = name
+            .parse()
+            .map_err(|error| invalid(name).with_cause(error))?;
+        let value: HeaderValue = value
+            .parse()
+            .map_err(|error| invalid(name).with_cause(error))?;
+        map.insert(header, value);
+    }
+    Ok(Some(map))
+}
+
 #[async_trait]
 impl MessageProducer<Vec<u8>> for NatsProducer {
     async fn send(&self, msg: Message<Vec<u8>>) -> AppResult<()> {
         validate_subject("NATS subject", &msg.topic)?;
         let subject = subject_for(&self.config, &msg.topic)?;
+        let headers = to_headers(&msg.headers)?;
         let client = self.client().await?;
-        client
-            .publish(subject, Bytes::from(msg.payload))
-            .await
-            .map_err(nats_publish_error)?;
+        let payload = Bytes::from(msg.payload);
+        match headers {
+            Some(headers) => client.publish_with_headers(subject, headers, payload).await,
+            None => client.publish(subject, payload).await,
+        }
+        .map_err(nats_publish_error)?;
         debug!(topic = %msg.topic, "message sent to NATS");
         Ok(())
     }

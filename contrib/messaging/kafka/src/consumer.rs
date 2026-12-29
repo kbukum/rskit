@@ -4,6 +4,7 @@ use std::time::Duration;
 use async_trait::async_trait;
 use rdkafka::Message as RdMessage;
 use rdkafka::consumer::{Consumer, StreamConsumer};
+use rdkafka::message::Headers;
 use rskit_errors::{AppError, AppResult, ErrorCode};
 use rskit_messaging::{BrokerConfigExt, Event, EventConsumer, Message, MessageConsumer};
 use tokio_stream::StreamExt;
@@ -66,21 +67,30 @@ impl MessageConsumer<Vec<u8>> for KafkaConsumer {
             .ok_or_else(kafka_stream_ended_error)?;
 
         let borrowed = borrowed.map_err(|error| kafka_receive_error(&error))?;
-
-        let mut msg = Message::new(
-            borrowed.topic().to_string(),
-            borrowed.payload().map_or_else(Vec::new, ToOwned::to_owned),
-        );
-        if let Some(key) = borrowed.key() {
-            msg = msg.with_key(String::from_utf8_lossy(key).to_string());
-        }
-
-        msg.partition = Some(borrowed.partition());
-        msg.offset = Some(borrowed.offset());
+        let msg = message_from(&borrowed);
 
         debug!(topic = %msg.topic, partition = ?msg.partition, offset = ?msg.offset, "message received from Kafka");
         Ok(msg)
     }
+}
+
+pub(crate) fn message_from<M: RdMessage>(delivered: &M) -> Message<Vec<u8>> {
+    let mut msg = Message::new(
+        delivered.topic().to_string(),
+        delivered.payload().map_or_else(Vec::new, ToOwned::to_owned),
+    );
+    if let Some(key) = delivered.key() {
+        msg = msg.with_key(String::from_utf8_lossy(key).to_string());
+    }
+    if let Some(headers) = delivered.headers() {
+        for header in headers.iter() {
+            let value = String::from_utf8_lossy(header.value.unwrap_or_default());
+            msg = msg.with_header(header.key, value);
+        }
+    }
+    msg.partition = Some(delivered.partition());
+    msg.offset = Some(delivered.offset());
+    msg
 }
 
 #[async_trait]

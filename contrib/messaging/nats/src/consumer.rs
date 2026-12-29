@@ -83,8 +83,7 @@ impl MessageConsumer<Vec<u8>> for NatsConsumer {
             }
             .map_err(nats_subscribe_error)?;
             let topic_name = (*topic).to_string();
-            let deliveries =
-                subscriber.map(|message| (message.subject.to_string(), message.payload.to_vec()));
+            let deliveries = subscriber.map(message_from);
             let task = spawn_forwarding_task(
                 topic_name,
                 deliveries,
@@ -159,6 +158,18 @@ impl EventConsumer for NatsConsumer {
     }
 }
 
+pub(crate) fn message_from(delivered: async_nats::Message) -> Message<Vec<u8>> {
+    let mut msg = Message::new(delivered.subject.to_string(), Vec::from(delivered.payload));
+    if let Some(headers) = &delivered.headers {
+        for (name, values) in headers.iter() {
+            if let Some(value) = values.last() {
+                msg = msg.with_header(name.to_string(), value.as_str());
+            }
+        }
+    }
+    msg
+}
+
 pub(crate) fn spawn_forwarding_task<S>(
     topic: String,
     mut deliveries: S,
@@ -167,7 +178,7 @@ pub(crate) fn spawn_forwarding_task<S>(
     task_finished: Arc<tokio::sync::Notify>,
 ) -> SpawnedTask
 where
-    S: Stream<Item = (String, Vec<u8>)> + Unpin + Send + 'static,
+    S: Stream<Item = Message<Vec<u8>>> + Unpin + Send + 'static,
 {
     active_tasks.fetch_add(1, Ordering::SeqCst);
     SpawnedTask::spawn(move |task_cancellation| async move {
@@ -178,7 +189,7 @@ where
                     break;
                 }
                 message = deliveries.next() => {
-                    let Some((subject, payload)) = message else {
+                    let Some(delivered) = message else {
                         warn!(topic = %topic, "NATS subscription stream ended");
                         break;
                     };
@@ -187,7 +198,7 @@ where
                             debug!(topic = %topic, "NATS consumer task shutting down");
                             break;
                         }
-                        result = sender.send(Message::new(subject, payload)) => {
+                        result = sender.send(delivered) => {
                             if result.is_err() {
                                 debug!(topic = %topic, "NATS consumer receiver closed");
                                 break;
