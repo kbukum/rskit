@@ -343,8 +343,8 @@ impl From<InferenceError> for AppError {
             InferenceError::Cancelled => AppError::cancelled("inference"),
             InferenceError::Authorization(reason) => AppError::forbidden(reason),
             InferenceError::InvalidInput(reason) => AppError::new(ErrorCode::InvalidInput, reason),
-            InferenceError::Server { status, body } => AppError::new(
-                ErrorCode::ExternalService,
+            InferenceError::Server { status, body } => AppError::from_http_status(
+                status,
                 format!("inference runtime returned status {status}: {body}"),
             ),
             InferenceError::Transport(error) => AppError::new(

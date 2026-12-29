@@ -41,6 +41,8 @@ pub struct HttpTransportConfig {
     pub tls: Option<TlsConfig>,
 
     /// Retry/backoff policy applied to outbound requests. Absent disables retries.
+    ///
+    /// Adapters mark completion and embedding requests [idempotent](rskit_httpclient::Request::idempotent), since repeating one only costs tokens.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub resilience: Option<RetryConfig>,
 }
@@ -115,6 +117,8 @@ impl RetryConfig {
         Policy::new().with_retry(
             RetryPolicy::new()
                 .with_max_attempts(self.max_attempts)
+                // Attempts and the per-request timeout bound the work; a short elapsed budget would drop retries after slow completions.
+                .with_max_elapsed_time(Duration::MAX)
                 .with_initial_backoff(self.initial_backoff)
                 .with_max_backoff(self.max_backoff)
                 .with_backoff_factor(self.backoff_factor)

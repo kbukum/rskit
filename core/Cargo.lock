@@ -6030,6 +6030,7 @@ dependencies = [
  "futures",
  "http",
  "insta",
+ "parking_lot",
  "rand 0.9.5",
  "reqwest",
  "rskit-errors",

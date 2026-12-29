@@ -292,8 +292,16 @@ fn inference_error_to_app_error_maps_public_variants() {
                 status: 503,
                 body: "unavailable".to_owned(),
             },
-            ErrorCode::ExternalService,
+            ErrorCode::ServiceUnavailable,
             "status 503",
+        ),
+        (
+            InferenceError::Server {
+                status: 400,
+                body: "bad tensor".to_owned(),
+            },
+            ErrorCode::InvalidInput,
+            "status 400",
         ),
         (
             InferenceError::Decode("invalid json".to_owned()),

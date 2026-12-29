@@ -175,27 +175,21 @@ fn header_value<'a>(headers: &'a HashMap<String, String>, name: &str) -> Option<
 
 fn default_error_mapper(response: ErrorResponse) -> AppError {
     let status = response.status;
-    let code = match status.as_u16() {
-        400 => ErrorCode::InvalidInput,
-        401 => ErrorCode::Unauthorized,
-        403 => ErrorCode::Forbidden,
-        404 => ErrorCode::NotFound,
-        409 => ErrorCode::Conflict,
-        429 => ErrorCode::RateLimited,
-        500 | 502 | 503 | 504 => ErrorCode::Internal,
-        _ => ErrorCode::ExternalService,
-    };
+    status_error(status)
+        .with_detail("status", status.as_u16().to_string())
+        .with_detail("body", response.body)
+}
 
-    AppError::new(
-        code,
+/// The canonical error for a non-success status, without response details.
+pub(crate) fn status_error(status: StatusCode) -> AppError {
+    AppError::from_http_status(
+        status.as_u16(),
         format!(
             "http error: {} {}",
             status.as_u16(),
             status.canonical_reason().unwrap_or("Unknown")
         ),
     )
-    .with_detail("status", status.as_u16().to_string())
-    .with_detail("body", response.body)
 }
 
 impl std::fmt::Debug for Response {
@@ -360,21 +354,27 @@ mod tests {
     #[test]
     fn default_error_mapper_covers_client_auth_and_server_statuses() {
         let cases = [
-            (StatusCode::BAD_REQUEST, ErrorCode::InvalidInput),
-            (StatusCode::UNAUTHORIZED, ErrorCode::Unauthorized),
-            (StatusCode::FORBIDDEN, ErrorCode::Forbidden),
-            (StatusCode::INTERNAL_SERVER_ERROR, ErrorCode::Internal),
-            (StatusCode::BAD_GATEWAY, ErrorCode::Internal),
-            (StatusCode::SERVICE_UNAVAILABLE, ErrorCode::Internal),
-            (StatusCode::GATEWAY_TIMEOUT, ErrorCode::Internal),
-            (StatusCode::IM_A_TEAPOT, ErrorCode::ExternalService),
+            (StatusCode::BAD_REQUEST, ErrorCode::InvalidInput, false),
+            (StatusCode::UNAUTHORIZED, ErrorCode::Unauthorized, false),
+            (StatusCode::FORBIDDEN, ErrorCode::Forbidden, false),
+            (StatusCode::INTERNAL_SERVER_ERROR, ErrorCode::Internal, true),
+            (StatusCode::BAD_GATEWAY, ErrorCode::ExternalService, true),
+            (
+                StatusCode::SERVICE_UNAVAILABLE,
+                ErrorCode::ServiceUnavailable,
+                true,
+            ),
+            (StatusCode::GATEWAY_TIMEOUT, ErrorCode::Timeout, true),
+            (StatusCode::TOO_MANY_REQUESTS, ErrorCode::RateLimited, true),
+            (StatusCode::IM_A_TEAPOT, ErrorCode::InvalidInput, false),
         ];
 
-        for (status, code) in cases {
+        for (status, code, retryable) in cases {
             let error = Response::new(status, HashMap::new(), Bytes::from("body"))
                 .error_for_status()
                 .expect_err("non-success status should fail");
             assert_eq!(error.code(), code, "{status}");
+            assert_eq!(error.is_retryable(), retryable, "{status}");
             assert_eq!(
                 error
                     .details()

@@ -5,6 +5,7 @@
 //! Services only need to add this component to the app registry.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use async_trait::async_trait;
 use parking_lot::Mutex;
@@ -122,6 +123,7 @@ impl Component for DiscoveryComponent {
             let max_retries = config.registration.max_retries.max(1) as usize;
             let retry_policy = RetryPolicy::new()
                 .with_max_attempts(max_retries)
+                .with_max_elapsed_time(Duration::MAX)
                 .with_constant_backoff(ConstantBackoff::new(config.registration.retry_duration()?))
                 .with_jitter(0.0)
                 .with_on_retry({

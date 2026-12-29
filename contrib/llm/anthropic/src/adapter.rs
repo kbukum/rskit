@@ -74,6 +74,7 @@ fn anthropic_request(req: &CompletionRequest, api_version: &str) -> AppResult<Re
         .header("anthropic-version", api_version)
         .header("content-type", "application/json")
         .json_body(&body)
+        .map(Request::idempotent)
         .map_err(|e| AppError::new(ErrorCode::Internal, format!("failed to build request: {e}")))
 }
 
