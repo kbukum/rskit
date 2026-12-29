@@ -214,7 +214,8 @@ enum MemberPath {
 /// within `dest` so a symlink already present in the destination tree cannot
 /// redirect a write outside it, and the member count and total uncompressed
 /// size are bounded by `limits` (decompression bomb). Parent directories are
-/// created as needed and recorded Unix modes are re-applied on Unix.
+/// created as needed. On Unix, recorded modes are re-applied without setuid,
+/// setgid, sticky, or group/world write bits.
 ///
 /// # Errors
 /// Returns an [`ErrorCode::InvalidInput`] error when the archive is missing, a
@@ -277,7 +278,7 @@ pub fn extract_tar_gz(
 /// re-checked to resolve within `dest` so a pre-existing symlink in the
 /// destination tree cannot redirect a write outside it, and `limits` bound the
 /// member count and total uncompressed size. Recorded Unix modes are re-applied
-/// on Unix.
+/// on Unix with the same restrictions.
 ///
 /// # Errors
 /// Returns an [`ErrorCode::InvalidInput`] error when the archive is missing, a
@@ -491,16 +492,20 @@ fn create_all_dir(dir: &Path) -> AppResult<()> {
 #[cfg(unix)]
 fn apply_mode(target: &Path, mode: Option<u32>) -> AppResult<()> {
     use std::os::unix::fs::PermissionsExt;
+    // Archive metadata is untrusted: never restore setuid, setgid, sticky, or group/world write.
+    const ALLOWED_MODE_BITS: u32 = 0o755;
     if let Some(mode) = mode {
-        std::fs::set_permissions(target, std::fs::Permissions::from_mode(mode)).map_err(
-            |error| {
-                AppError::new(
-                    ErrorCode::Internal,
-                    format!("cannot set permissions on '{}': {error}", target.display()),
-                )
-                .with_cause(error)
-            },
-        )?;
+        std::fs::set_permissions(
+            target,
+            std::fs::Permissions::from_mode(mode & ALLOWED_MODE_BITS),
+        )
+        .map_err(|error| {
+            AppError::new(
+                ErrorCode::Internal,
+                format!("cannot set permissions on '{}': {error}", target.display()),
+            )
+            .with_cause(error)
+        })?;
     }
     Ok(())
 }
@@ -924,6 +929,43 @@ mod tests {
             .permissions()
             .mode();
         assert_eq!(mode & 0o777, 0o750, "directory mode must be re-applied");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn extraction_drops_special_and_shared_write_bits() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempdir().unwrap();
+        let tar_path = dir.path().join("setuid.tar.gz");
+        write_raw_tar_gz(
+            &tar_path,
+            |header| {
+                header.set_entry_type(tar::EntryType::Regular);
+                header.set_mode(0o6777);
+            },
+            "tool",
+            b"bytes",
+        );
+        let zip_path = dir.path().join("setuid.zip");
+        let mut writer = zip::ZipWriter::new(std::fs::File::create(&zip_path).unwrap());
+        let options = zip::write::SimpleFileOptions::default().unix_permissions(0o6777);
+        writer.start_file("tool", options).unwrap();
+        std::io::Write::write_all(&mut writer, b"bytes").unwrap();
+        writer.finish().unwrap();
+
+        let tar_dest = dir.path().join("tar-dest");
+        extract_tar_gz(&tar_path, &tar_dest, ExtractLimits::default()).unwrap();
+        let zip_dest = dir.path().join("zip-dest");
+        extract_zip(&zip_path, &zip_dest, ExtractLimits::default()).unwrap();
+
+        for dest in [tar_dest, zip_dest] {
+            let mode = std::fs::metadata(dest.join("tool"))
+                .unwrap()
+                .permissions()
+                .mode();
+            assert_eq!(mode & 0o7777, 0o755, "{}", dest.display());
+        }
     }
 
     #[cfg(unix)]
