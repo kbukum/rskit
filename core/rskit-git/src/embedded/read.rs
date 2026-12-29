@@ -62,7 +62,9 @@ impl Differ for Git2Repository {
             .include_ignored(false)
             .recurse_untracked_dirs(true)
             .renames_head_to_index(true)
-            .renames_index_to_workdir(true);
+            .renames_index_to_workdir(true)
+            // Reads must not take `index.lock` to refresh stat data.
+            .update_index(false);
 
         let statuses = self
             .repo
@@ -386,7 +388,7 @@ impl Git2Repository {
 
         if commit.parent_count() == 0 {
             let mut diff_opts = git2::DiffOptions::new();
-            diff_opts.pathspec(path);
+            diff_opts.pathspec(path).map_err(GitError::Internal)?;
             let diff = self
                 .repo
                 .diff_tree_to_tree(None, Some(&commit_tree), Some(&mut diff_opts))
@@ -397,7 +399,7 @@ impl Git2Repository {
         for parent in commit.parents() {
             let parent_tree = parent.tree().map_err(GitError::Internal)?;
             let mut diff_opts = git2::DiffOptions::new();
-            diff_opts.pathspec(path);
+            diff_opts.pathspec(path).map_err(GitError::Internal)?;
             let diff = self
                 .repo
                 .diff_tree_to_tree(Some(&parent_tree), Some(&commit_tree), Some(&mut diff_opts))

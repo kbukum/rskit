@@ -52,6 +52,19 @@ fn init_with_sets_an_explicit_initial_branch() {
 }
 
 #[test]
+fn sha256_repositories_are_rejected_instead_of_panicking() {
+    let dir = helpers::TestRepo::empty_dir();
+    helpers::run_git(dir.path(), &["init", "--object-format=sha256"]);
+
+    for result in [open(dir.path()), discover(dir.path()), init(dir.path())] {
+        let error = result
+            .map(drop)
+            .expect_err("SHA-256 repository must be rejected");
+        assert!(error.message().contains("SHA-256"), "{error}");
+    }
+}
+
+#[test]
 fn init_with_rejects_an_invalid_initial_branch() {
     let dir = TempDir::new().expect("failed to create temp dir");
     let options = InitOptions::default().with_initial_branch("bad branch");

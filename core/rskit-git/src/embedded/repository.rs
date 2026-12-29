@@ -29,6 +29,21 @@ fn default_auth() -> Arc<dyn AuthProvider> {
     Arc::new(DefaultAuthProvider)
 }
 
+/// Wraps a libgit2 repository, rejecting SHA-256 repositories that [`Oid`] cannot represent.
+fn wrap(
+    repo: git2::Repository,
+    root: PathBuf,
+    auth: Arc<dyn AuthProvider>,
+) -> AppResult<Git2Repository> {
+    if !matches!(repo.object_format(), git2::ObjectFormat::Sha1) {
+        return Err(GitError::NotImplemented {
+            operation: "SHA-256 repositories",
+        }
+        .into());
+    }
+    Ok(Git2Repository { repo, root, auth })
+}
+
 /// Opens a git repository at the given path (canonicalized).
 pub fn open(path: impl AsRef<Path>) -> AppResult<Git2Repository> {
     open_with_auth(path, default_auth())
@@ -55,7 +70,7 @@ pub fn open_with_auth(
     })?;
     // workdir() is None for bare repos; fall back to the .git dir path
     let root = repo.workdir().unwrap_or_else(|| repo.path()).to_path_buf();
-    Ok(Git2Repository { repo, root, auth })
+    wrap(repo, root, auth)
 }
 
 /// Discovers a git repository by walking up from the given path.
@@ -80,7 +95,7 @@ pub fn discover_with_auth(
     })?;
     // workdir() is None for bare repos; fall back to the .git dir path
     let root = repo.workdir().unwrap_or_else(|| repo.path()).to_path_buf();
-    Ok(Git2Repository { repo, root, auth })
+    wrap(repo, root, auth)
 }
 
 /// Clones a git repository into the given path.
@@ -91,11 +106,7 @@ pub fn clone(url: &str, path: impl AsRef<Path>) -> AppResult<Git2Repository> {
         .workdir()
         .map(Path::to_path_buf)
         .unwrap_or_else(|| path.to_path_buf());
-    Ok(Git2Repository {
-        repo,
-        root,
-        auth: default_auth(),
-    })
+    wrap(repo, root, default_auth())
 }
 
 /// Creates a new git repository at the given path.
@@ -113,6 +124,7 @@ pub fn init(path: impl AsRef<Path>) -> AppResult<Git2Repository> {
 pub fn init_with(path: impl AsRef<Path>, options: &InitOptions) -> AppResult<Git2Repository> {
     let path = path.as_ref();
     let mut git2_options = git2::RepositoryInitOptions::new();
+    git2_options.object_format(git2::ObjectFormat::Sha1);
     if let Some(initial_branch) = &options.initial_branch {
         let reference = format!("refs/heads/{initial_branch}");
         if !git2::Reference::is_valid_name(&reference) {
@@ -121,18 +133,16 @@ pub fn init_with(path: impl AsRef<Path>, options: &InitOptions) -> AppResult<Git
                 format!("invalid branch name '{initial_branch}'"),
             ));
         }
-        git2_options.initial_head(initial_branch);
+        git2_options
+            .initial_head(initial_branch)
+            .map_err(GitError::Internal)?;
     }
     let repo = git2::Repository::init_opts(path, &git2_options).map_err(GitError::Internal)?;
     let root = repo
         .workdir()
         .map(Path::to_path_buf)
         .unwrap_or_else(|| path.to_path_buf());
-    Ok(Git2Repository {
-        repo,
-        root,
-        auth: default_auth(),
-    })
+    wrap(repo, root, default_auth())
 }
 
 /// Creates a new bare git repository at the given path.
@@ -141,13 +151,13 @@ pub fn init_with(path: impl AsRef<Path>, options: &InitOptions) -> AppResult<Git
 pub fn init_bare(path: impl AsRef<Path>) -> AppResult<Git2Repository> {
     let path = path.as_ref();
     let mut options = git2::RepositoryInitOptions::new();
-    options.bare(true).initial_head(DEFAULT_BRANCH);
+    options
+        .object_format(git2::ObjectFormat::Sha1)
+        .bare(true)
+        .initial_head(DEFAULT_BRANCH)
+        .map_err(GitError::Internal)?;
     let repo = git2::Repository::init_opts(path, &options).map_err(GitError::Internal)?;
-    Ok(Git2Repository {
-        repo,
-        root: path.to_path_buf(),
-        auth: default_auth(),
-    })
+    wrap(repo, path.to_path_buf(), default_auth())
 }
 
 impl RepositoryTrait for Git2Repository {
@@ -171,7 +181,16 @@ impl RepositoryTrait for Git2Repository {
     }
 
     fn is_dirty(&self) -> AppResult<bool> {
-        let statuses = self.repo.statuses(None).map_err(GitError::Internal)?;
+        // libgit2's default status flags, without the index refresh.
+        let mut opts = git2::StatusOptions::new();
+        opts.include_ignored(true)
+            .include_untracked(true)
+            .recurse_untracked_dirs(true)
+            .update_index(false);
+        let statuses = self
+            .repo
+            .statuses(Some(&mut opts))
+            .map_err(GitError::Internal)?;
         Ok(!statuses.is_empty())
     }
 }

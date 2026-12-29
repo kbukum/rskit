@@ -206,7 +206,7 @@ hkdf = "0.13"
 
 # Data, media, and integration helpers
 csv = "1.3"
-git2 = { version = "0.21", default-features = false }
+git2 = { version = "0.22", default-features = false }
 image = { version = "0.25", default-features = false, features = ["bmp", "gif", "ico", "jpeg", "png", "rayon", "tiff", "webp"] }
 rmcp = { version = "3.12.1", default-features = false }
 
