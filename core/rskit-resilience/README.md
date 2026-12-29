@@ -7,7 +7,7 @@ Production-grade resilience primitives with Tower layer integration.
 ## Features
 
 - Exponential backoff + jitter retry via `RetryPolicy`, bounded by attempts and elapsed time
-- Three-state circuit breaker (`Closed` / `Open` / `HalfOpen`) backed by `parking_lot`
+- Three-state circuit breaker (`Closed` / `Open` / `HalfOpen`) backed by `parking_lot`; client errors and cancellations do not trip it (override with `CbConfig::with_failure_if`), and a cancelled probe frees its slot
 - Semaphore-based bulkhead for concurrency limiting
 - `governor`-backed rate limiter
 - Tower layers: `RetryLayer`, `CircuitBreakerLayer`, `BulkheadLayer`, `RateLimitLayer`, `TimeoutLayer`

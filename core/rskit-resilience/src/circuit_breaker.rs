@@ -2,7 +2,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use parking_lot::Mutex;
-use rskit_errors::{AppError, AppResult};
+use rskit_errors::{AppError, AppResult, ErrorCode};
 use tokio::time::Instant;
 
 /// Observable circuit breaker state.
@@ -36,6 +36,11 @@ pub struct CbConfig {
     pub timeout: Duration,
     /// Max probe calls allowed in half-open state before closing.
     pub half_open_max_calls: usize,
+    /// Decides whether an error counts against the upstream. When `None`, every error except a client error counts.
+    ///
+    /// Errors that do not count are recorded as successful calls, since the upstream answered. [`ErrorCode::Cancelled`] is never recorded either way.
+    #[allow(clippy::type_complexity)]
+    pub failure_if: Option<Arc<dyn Fn(&AppError) -> bool + Send + Sync>>,
     /// Optional closure invoked on every state transition `(from, to)`.
     pub on_state_change: Option<Arc<dyn Fn(CbState, CbState) + Send + Sync>>,
     /// Name for logging.
@@ -48,6 +53,7 @@ impl std::fmt::Debug for CbConfig {
             .field("max_failures", &self.max_failures)
             .field("timeout", &self.timeout)
             .field("half_open_max_calls", &self.half_open_max_calls)
+            .field("failure_if", &self.failure_if.as_ref().map(|_| "<fn>"))
             .field(
                 "on_state_change",
                 &self.on_state_change.as_ref().map(|_| "<fn>"),
@@ -63,6 +69,7 @@ impl Default for CbConfig {
             max_failures: 5,
             timeout: Duration::from_secs(30),
             half_open_max_calls: 3,
+            failure_if: None,
             on_state_change: None,
             name: "cb".to_string(),
         }
@@ -120,6 +127,16 @@ impl CbConfig {
         self
     }
 
+    /// Override which errors count against the upstream.
+    #[must_use]
+    pub fn with_failure_if(
+        mut self,
+        f: impl Fn(&AppError) -> bool + Send + Sync + 'static,
+    ) -> Self {
+        self.failure_if = Some(Arc::new(f));
+        self
+    }
+
     /// Register a closure invoked on every state transition `(from, to)`.
     #[must_use]
     pub fn with_on_state_change(
@@ -135,22 +152,70 @@ impl CbConfig {
 
 struct Inner {
     state: CbState,
+    /// Bumped on every transition and reset, so results from earlier admissions are ignored.
+    generation: u64,
     failures: usize,
     successes: usize,
-    half_open_calls: usize,
-    last_failure: Option<Instant>,
+    probes_in_flight: usize,
+    opened_at: Option<Instant>,
 }
 
 impl Inner {
     fn new() -> Self {
         Self {
             state: CbState::Closed,
+            generation: 0,
             failures: 0,
             successes: 0,
-            half_open_calls: 0,
-            last_failure: None,
+            probes_in_flight: 0,
+            opened_at: None,
         }
     }
+}
+
+#[derive(Clone, Copy)]
+enum Outcome {
+    Success,
+    Failure,
+    Ignored,
+}
+
+/// An admitted call. Dropping it without recording an outcome (a cancelled future) frees its probe slot.
+struct Permit<'a> {
+    breaker: &'a CircuitBreaker,
+    generation: u64,
+    settled: bool,
+}
+
+impl Permit<'_> {
+    fn record(mut self, outcome: Outcome) {
+        self.settled = true;
+        self.breaker.record(self.generation, outcome);
+    }
+}
+
+impl Drop for Permit<'_> {
+    fn drop(&mut self) {
+        if !self.settled {
+            self.breaker.record(self.generation, Outcome::Ignored);
+        }
+    }
+}
+
+fn is_client_error(code: ErrorCode) -> bool {
+    matches!(
+        code,
+        ErrorCode::NotFound
+            | ErrorCode::AlreadyExists
+            | ErrorCode::Conflict
+            | ErrorCode::InvalidInput
+            | ErrorCode::MissingField
+            | ErrorCode::InvalidFormat
+            | ErrorCode::Unauthorized
+            | ErrorCode::Forbidden
+            | ErrorCode::TokenExpired
+            | ErrorCode::InvalidToken
+    )
 }
 
 /// Asynchronous circuit breaker.
@@ -196,100 +261,122 @@ impl CircuitBreaker {
         self.inner.lock().failures
     }
 
-    /// Reset the breaker to closed state with all counters zeroed.
+    /// Reset the breaker to closed state with all counters zeroed. Calls still in flight are ignored.
     pub fn reset(&self) {
         let mut inner = self.inner.lock();
+        let generation = inner.generation.wrapping_add(1);
         *inner = Inner::new();
+        inner.generation = generation;
     }
 
     /// Execute `f` through the circuit breaker.
     ///
     /// - `Closed` / `HalfOpen` (within probe limit): calls `f`
     /// - `Open` (timeout not elapsed): returns `AppError::service_unavailable`
+    ///
+    /// Dropping the returned future before `f` completes records nothing and frees its probe slot.
     pub async fn execute<F, Fut, T>(&self, f: F) -> AppResult<T>
     where
         F: FnOnce() -> Fut,
         Fut: std::future::Future<Output = AppResult<T>>,
     {
-        // ── pre-call: check state (brief lock, no await) ────────────────
-        let mut transition = None;
-        let can_proceed = {
+        let permit = self.admit()?;
+        let result = f().await;
+        permit.record(self.classify(result.as_ref().err()));
+        result
+    }
+
+    fn admit(&self) -> AppResult<Permit<'_>> {
+        let (admitted, transition) = {
             let mut inner = self.inner.lock();
-            match inner.state {
-                CbState::Closed => true,
-                CbState::Open => {
-                    if inner
-                        .last_failure
-                        .map(|t| t.elapsed() >= self.config.timeout)
-                        .unwrap_or(false)
-                    {
-                        transition = self.transition(&mut inner, CbState::HalfOpen);
-                        inner.half_open_calls = 1;
-                        inner.successes = 0;
-                        true
-                    } else {
-                        false
-                    }
-                }
-                CbState::HalfOpen => {
-                    if inner.half_open_calls < self.config.half_open_max_calls {
-                        inner.half_open_calls += 1;
-                        true
-                    } else {
-                        false
-                    }
-                }
+            let mut transition = None;
+            if inner.state == CbState::Open
+                && inner
+                    .opened_at
+                    .is_some_and(|opened| opened.elapsed() >= self.config.timeout)
+            {
+                transition = self.transition(&mut inner, CbState::HalfOpen);
             }
+            let admitted = match inner.state {
+                CbState::Closed => true,
+                CbState::Open => false,
+                CbState::HalfOpen => {
+                    let room =
+                        inner.probes_in_flight + inner.successes < self.config.half_open_max_calls;
+                    if room {
+                        inner.probes_in_flight += 1;
+                    }
+                    room
+                }
+            };
+            (admitted.then_some(inner.generation), transition)
         };
         self.notify_transition(transition);
 
-        if !can_proceed {
-            return Err(AppError::service_unavailable(&self.config.name)
-                .with_detail("circuit_breaker_state", "open"));
+        match admitted {
+            Some(generation) => Ok(Permit {
+                breaker: self,
+                generation,
+                settled: false,
+            }),
+            None => Err(AppError::service_unavailable(&self.config.name)
+                .with_detail("circuit_breaker_state", "open")),
         }
+    }
 
-        // ── call (outside lock, across await) ───────────────────────────
-        let result = f().await;
+    fn classify(&self, error: Option<&AppError>) -> Outcome {
+        let Some(error) = error else {
+            return Outcome::Success;
+        };
+        if error.code() == ErrorCode::Cancelled {
+            return Outcome::Ignored;
+        }
+        let failed = self.config.failure_if.as_ref().map_or_else(
+            || !is_client_error(error.code()),
+            |predicate| predicate(error),
+        );
+        if failed {
+            Outcome::Failure
+        } else {
+            Outcome::Success
+        }
+    }
 
-        // ── post-call: update state (brief lock, no await) ──────────────
-        {
+    fn record(&self, generation: u64, outcome: Outcome) {
+        let transition = {
             let mut inner = self.inner.lock();
-            let mut transition = None;
-            match &result {
-                Ok(_) => match inner.state {
-                    CbState::HalfOpen => {
-                        inner.successes += 1;
-                        if inner.successes >= self.config.half_open_max_calls {
-                            inner.failures = 0;
-                            transition = self.transition(&mut inner, CbState::Closed);
-                        }
-                    }
-                    CbState::Closed => {
-                        inner.failures = 0;
-                    }
-                    CbState::Open => {}
-                },
-                Err(_) => {
-                    inner.failures += 1;
-                    inner.last_failure = Some(Instant::now());
-                    match inner.state {
-                        CbState::Closed => {
-                            if inner.failures >= self.config.max_failures {
-                                transition = self.transition(&mut inner, CbState::Open);
-                            }
-                        }
-                        CbState::HalfOpen => {
-                            transition = self.transition(&mut inner, CbState::Open);
-                        }
-                        CbState::Open => {}
+            if inner.generation != generation {
+                return;
+            }
+            let half_open = inner.state == CbState::HalfOpen;
+            if half_open {
+                inner.probes_in_flight = inner.probes_in_flight.saturating_sub(1);
+            }
+            match outcome {
+                Outcome::Success if half_open => {
+                    inner.successes += 1;
+                    if inner.successes >= self.config.half_open_max_calls {
+                        self.transition(&mut inner, CbState::Closed)
+                    } else {
+                        None
                     }
                 }
+                Outcome::Success => {
+                    inner.failures = 0;
+                    None
+                }
+                Outcome::Failure => {
+                    inner.failures += 1;
+                    if half_open || inner.failures >= self.config.max_failures {
+                        self.transition(&mut inner, CbState::Open)
+                    } else {
+                        None
+                    }
+                }
+                Outcome::Ignored => None,
             }
-            drop(inner);
-            self.notify_transition(transition);
-        }
-
-        result
+        };
+        self.notify_transition(transition);
     }
 
     fn transition(&self, inner: &mut Inner, to: CbState) -> Option<(CbState, CbState)> {
@@ -298,6 +385,14 @@ impl CircuitBreaker {
             return None;
         }
         inner.state = to;
+        inner.generation = inner.generation.wrapping_add(1);
+        inner.probes_in_flight = 0;
+        inner.successes = 0;
+        match to {
+            CbState::Open => inner.opened_at = Some(Instant::now()),
+            CbState::Closed => inner.failures = 0,
+            CbState::HalfOpen => {}
+        }
         tracing::debug!(
             cb = %self.config.name,
             from = ?from,
@@ -522,6 +617,91 @@ mod tests {
         release.notify_one();
         assert!(first_probe.await.unwrap().is_ok());
         assert_eq!(cb.state(), CbState::Closed);
+    }
+
+    fn single_probe(name: &str) -> CircuitBreaker {
+        CircuitBreaker::new(
+            CbConfig::new(name)
+                .with_max_failures(1)
+                .with_timeout(Duration::from_secs(1))
+                .with_half_open_max_calls(1),
+        )
+        .unwrap()
+    }
+
+    async fn fail(cb: &CircuitBreaker, code: ErrorCode) {
+        let _ = cb
+            .execute(|| async { Err::<(), AppError>(AppError::new(code, "fail")) })
+            .await;
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn dropped_probe_releases_its_slot() {
+        let cb = single_probe("dropped");
+        fail(&cb, ErrorCode::Internal).await;
+        tokio::time::advance(Duration::from_secs(1)).await;
+
+        let probe = tokio::time::timeout(
+            Duration::from_secs(1),
+            cb.execute(std::future::pending::<AppResult<()>>),
+        )
+        .await;
+        assert!(probe.is_err(), "the probe must be cancelled");
+
+        let next = cb.execute(|| async { Ok::<_, AppError>(()) }).await;
+        assert!(next.is_ok(), "a cancelled probe must not wedge the breaker");
+        assert_eq!(cb.state(), CbState::Closed);
+    }
+
+    #[tokio::test]
+    async fn client_errors_and_cancellation_do_not_trip_the_breaker() {
+        let cb = make_cb(1);
+        for code in [
+            ErrorCode::NotFound,
+            ErrorCode::InvalidInput,
+            ErrorCode::Unauthorized,
+            ErrorCode::Conflict,
+            ErrorCode::Cancelled,
+        ] {
+            fail(&cb, code).await;
+        }
+        assert_eq!(cb.state(), CbState::Closed);
+        assert_eq!(cb.failures(), 0);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn results_admitted_before_a_transition_are_ignored() {
+        let cb = single_probe("stale");
+        let release = Arc::new(tokio::sync::Notify::new());
+        let slow = tokio::spawn({
+            let (cb, release) = (cb.clone(), Arc::clone(&release));
+            async move {
+                cb.execute(|| async move {
+                    release.notified().await;
+                    Ok::<_, AppError>(())
+                })
+                .await
+            }
+        });
+        tokio::task::yield_now().await;
+
+        fail(&cb, ErrorCode::Internal).await;
+        tokio::time::advance(Duration::from_secs(1)).await;
+        let probe = tokio::spawn({
+            let cb = cb.clone();
+            async move { cb.execute(std::future::pending::<AppResult<()>>).await }
+        });
+        tokio::task::yield_now().await;
+        assert_eq!(cb.state(), CbState::HalfOpen);
+
+        release.notify_one();
+        slow.await.unwrap().unwrap();
+        assert_eq!(
+            cb.state(),
+            CbState::HalfOpen,
+            "a stale success must not close the breaker"
+        );
+        probe.abort();
     }
 
     #[tokio::test]
