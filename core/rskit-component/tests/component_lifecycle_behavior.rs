@@ -242,9 +242,52 @@ async fn concurrent_start_handles_empty_success_and_pre_cancelled_runs() {
 
     let cancel = CancellationToken::new();
     cancel.cancel();
-    registry.start_all_concurrent(cancel).await.unwrap();
+    let error = registry.start_all_concurrent(cancel).await.unwrap_err();
+    assert_eq!(error.code(), ErrorCode::Cancelled);
     assert_eq!(registry.state("cancelled"), Some(State::Created));
     assert_eq!(counts.start.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn cancelled_startup_stops_interrupted_and_started_components() {
+    let started = Arc::new(Counts::default());
+    let interrupted = Arc::new(Counts::default());
+    let mut registry = Registry::new();
+    registry.register(Arc::new(CountingComponent::new("first", started.clone())));
+    registry.register(Arc::new(
+        CountingComponent::new("slow", interrupted.clone())
+            .with_start(StartBehavior::Sleep(Duration::from_secs(10))),
+    ));
+    let cancel = CancellationToken::new();
+    let trigger = cancel.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        trigger.cancel();
+    });
+
+    let error = registry.start_all_concurrent(cancel).await.unwrap_err();
+
+    assert_eq!(error.code(), ErrorCode::Cancelled);
+    assert_eq!(started.stop.load(Ordering::SeqCst), 1);
+    assert_eq!(registry.state("first"), Some(State::Stopped));
+    assert_eq!(interrupted.stop.load(Ordering::SeqCst), 1);
+    assert_eq!(registry.state("slow"), Some(State::Stopped));
+}
+
+#[tokio::test]
+async fn startup_failure_leaves_the_caller_token_alone() {
+    let mut registry = Registry::new();
+    registry.register(Arc::new(
+        CountingComponent::new("boom", Arc::new(Counts::default())).with_start(StartBehavior::Fail),
+    ));
+    let cancel = CancellationToken::new();
+
+    registry
+        .start_all_concurrent(cancel.clone())
+        .await
+        .unwrap_err();
+
+    assert!(!cancel.is_cancelled());
 }
 
 #[tokio::test]

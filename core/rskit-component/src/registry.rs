@@ -4,6 +4,7 @@ use std::{collections::HashMap, sync::Arc};
 
 use parking_lot::RwLock;
 use rskit_errors::{AppError, AppResult, ErrorCode};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tokio::task::JoinSet;
 use tokio_util::sync::CancellationToken;
 
@@ -67,175 +68,130 @@ impl Registry {
         self.components.write().push(entry);
     }
 
-    /// Start all startable components in registration order.
+    /// Start all startable components one at a time, in registration order.
+    ///
+    /// A failure stops the failed component's partial work after a timeout, and every component this call started.
     pub async fn start_all(&self) -> AppResult<()> {
-        let mut started_names = Vec::new();
-        for snapshot in self.snapshots() {
-            match snapshot.state {
-                state if state.can_start() => {}
-                State::Running => continue,
-                state => {
-                    return Err(AppError::new(
-                        ErrorCode::Conflict,
-                        format!(
-                            "component '{}' cannot start from state {state}",
-                            snapshot.name
-                        ),
-                    ));
-                }
-            }
-
-            self.set_state(snapshot.index, State::Starting);
-            tracing::debug!(component = snapshot.name, "starting component");
-            match tokio::time::timeout(self.config.start_timeout, snapshot.component.start()).await
-            {
-                Ok(Ok(())) => {
-                    self.set_state(snapshot.index, State::Running);
-                    started_names.push(snapshot.name);
-                    tracing::debug!(component = snapshot.component.name(), "component started");
-                }
-                Ok(Err(error)) => {
-                    self.set_state(snapshot.index, State::Failed);
-                    let rollback_results = self.rollback_started(&started_names).await;
-                    let rollback_errors = rollback_results
-                        .into_iter()
-                        .filter_map(|result| {
-                            result.error.map(|err| format!("{}: {err}", result.name))
-                        })
-                        .collect::<Vec<_>>();
-                    return if rollback_errors.is_empty() {
-                        Err(error)
-                    } else {
-                        Err(error
-                            .context(format!("rollback failures: {}", rollback_errors.join("; "))))
-                    };
-                }
-                Err(_) => {
-                    self.set_state(snapshot.index, State::Failed);
-                    match tokio::time::timeout(self.config.stop_timeout, snapshot.component.stop())
-                        .await
-                    {
-                        Ok(Ok(())) => {
-                            tracing::debug!(
-                                component = snapshot.component.name(),
-                                "component stopped after start timeout"
-                            );
-                        }
-                        Ok(Err(error)) => {
-                            tracing::error!(
-                                component = snapshot.component.name(),
-                                error = %error,
-                                "component start timed out and stop cleanup failed"
-                            );
-                        }
-                        Err(_) => {
-                            tracing::error!(
-                                component = snapshot.component.name(),
-                                "component start timed out and stop cleanup also timed out"
-                            );
-                        }
-                    }
-                    let rollback_results = self.rollback_started(&started_names).await;
-                    let rollback_errors = rollback_results
-                        .into_iter()
-                        .filter_map(|result| {
-                            result.error.map(|err| format!("{}: {err}", result.name))
-                        })
-                        .collect::<Vec<_>>();
-                    let error = AppError::new(
-                        ErrorCode::Timeout,
-                        format!("component '{}' start timed out", snapshot.name),
-                    );
-                    return if rollback_errors.is_empty() {
-                        Err(error)
-                    } else {
-                        Err(error
-                            .context(format!("rollback failures: {}", rollback_errors.join("; "))))
-                    };
-                }
-            }
-        }
-        Ok(())
+        self.start(1, &CancellationToken::new()).await
     }
 
-    /// Start all components concurrently, limited by [`RegistryConfig::concurrency`].
+    /// Start components in registration order, running up to [`RegistryConfig::concurrency`] starts at once.
+    ///
+    /// Cancelling `cancel` fails startup with [`ErrorCode::Cancelled`]. On cancellation or failure, components whose start was interrupted or panicked are stopped to release partial resources, and components this call started are stopped in reverse order. `cancel` itself is never cancelled.
     pub async fn start_all_concurrent(&self, cancel: CancellationToken) -> AppResult<()> {
-        let candidates = self
-            .snapshots()
+        self.start(self.config.concurrency, &cancel).await
+    }
+
+    async fn start(&self, concurrency: usize, cancel: &CancellationToken) -> AppResult<()> {
+        let snapshots = self.snapshots();
+        if let Some(busy) = snapshots
+            .iter()
+            .find(|snapshot| !snapshot.state.can_start() && snapshot.state != State::Running)
+        {
+            return Err(AppError::new(
+                ErrorCode::Conflict,
+                format!(
+                    "component '{}' cannot start from state {}",
+                    busy.name, busy.state
+                ),
+            ));
+        }
+        let candidates = snapshots
             .into_iter()
             .filter(|snapshot| snapshot.state.can_start())
             .collect::<Vec<_>>();
 
-        if candidates.is_empty() {
-            return Ok(());
-        }
-
-        let concurrency = if self.config.concurrency == 0 {
-            candidates.len().max(1)
-        } else {
-            self.config.concurrency
+        let limit = match concurrency {
+            0 => candidates.len().max(1),
+            limit => limit,
         };
-
-        let semaphore = Arc::new(tokio::sync::Semaphore::new(concurrency.max(1)));
-        let mut join_set = JoinSet::new();
-        let mut task_indexes = HashMap::new();
-        let candidate_names = candidates
-            .iter()
-            .map(|snapshot| snapshot.name.clone())
-            .collect::<Vec<_>>();
-
-        for snapshot in candidates {
+        let permits = Arc::new(Semaphore::new(limit));
+        // Cancelled by the caller or the first failed start, without touching the caller's token.
+        let startup = cancel.child_token();
+        let mut tasks = JoinSet::new();
+        let mut pending = HashMap::new();
+        for snapshot in &candidates {
+            let permit = tokio::select! {
+                biased;
+                () = startup.cancelled() => break,
+                permit = Arc::clone(&permits).acquire_owned() => permit.map_err(AppError::internal)?,
+            };
             self.set_state(snapshot.index, State::Starting);
-            let snapshot_index = snapshot.index;
-            let components = Arc::clone(&self.components);
-            let semaphore = Arc::clone(&semaphore);
-            let cancel = cancel.clone();
-            let start_timeout = self.config.start_timeout;
-            let abort_handle = join_set.spawn(async move {
-                let _permit = semaphore.acquire_owned().await.map_err(|_| {
-                    AppError::new(ErrorCode::Cancelled, "component startup was cancelled")
-                })?;
-                start_component_snapshot(components, snapshot, cancel, start_timeout).await
-            });
-            task_indexes.insert(abort_handle.id(), snapshot_index);
+            tracing::debug!(component = snapshot.name, "starting component");
+            let task = tasks.spawn(start_component(
+                Arc::clone(&snapshot.component),
+                startup.clone(),
+                permit,
+                self.config.start_timeout,
+                self.config.stop_timeout,
+            ));
+            pending.insert(task.id(), snapshot.clone());
         }
 
-        let mut first_error = None;
-        while let Some(join_result) = join_set.join_next_with_id().await {
-            match join_result {
-                Ok((_id, Ok(()))) => {}
-                Ok((_id, Err(error))) => {
-                    if first_error.is_none() {
-                        cancel.cancel();
-                        first_error = Some(error);
-                    }
-                }
+        let mut started = Vec::new();
+        let mut failure = None;
+        while let Some(joined) = tasks.join_next_with_id().await {
+            let (id, outcome) = match joined {
+                Ok((id, outcome)) => (id, outcome),
                 Err(error) => {
-                    if let Some(index) = task_indexes.get(&error.id()) {
-                        self.set_state(*index, State::Failed);
+                    let id = error.id();
+                    if let Some(snapshot) = pending.get(&id) {
+                        stop_interrupted(snapshot.component.as_ref(), self.config.stop_timeout)
+                            .await;
                     }
-                    if first_error.is_none() {
-                        cancel.cancel();
-                        first_error = Some(AppError::internal(error));
-                    }
+                    (id, StartOutcome::Failed(AppError::internal(error)))
+                }
+            };
+            let Some(snapshot) = pending.remove(&id) else {
+                continue;
+            };
+            match outcome {
+                StartOutcome::Started => {
+                    self.set_state(snapshot.index, State::Running);
+                    tracing::debug!(component = snapshot.name, "component started");
+                    started.push(snapshot.name);
+                }
+                StartOutcome::NotDispatched => self.set_state(snapshot.index, snapshot.state),
+                StartOutcome::Interrupted { stopped } => self.set_state(
+                    snapshot.index,
+                    if stopped {
+                        State::Stopped
+                    } else {
+                        State::Failed
+                    },
+                ),
+                StartOutcome::TimedOut => {
+                    self.set_state(snapshot.index, State::Failed);
+                    failure.get_or_insert_with(|| {
+                        AppError::new(
+                            ErrorCode::Timeout,
+                            format!("component '{}' start timed out", snapshot.name),
+                        )
+                    });
+                }
+                StartOutcome::Failed(error) => {
+                    self.set_state(snapshot.index, State::Failed);
+                    failure.get_or_insert(error);
                 }
             }
         }
 
-        if let Some(error) = first_error {
-            let rollback_results = self.rollback_started(&candidate_names).await;
-            let rollback_errors = rollback_results
-                .into_iter()
-                .filter_map(|result| result.error.map(|err| format!("{}: {err}", result.name)))
-                .collect::<Vec<_>>();
-            return if rollback_errors.is_empty() {
-                Err(error)
-            } else {
-                Err(error.context(format!("rollback failures: {}", rollback_errors.join("; "))))
-            };
+        let error = match failure {
+            Some(error) => error,
+            None if started.len() == candidates.len() => return Ok(()),
+            None => AppError::cancelled("component startup"),
+        };
+        let rollback_errors = self
+            .rollback_started(&started)
+            .await
+            .into_iter()
+            .filter_map(|result| result.error.map(|err| format!("{}: {err}", result.name)))
+            .collect::<Vec<_>>();
+        if rollback_errors.is_empty() {
+            Err(error)
+        } else {
+            Err(error.context(format!("rollback failures: {}", rollback_errors.join("; "))))
         }
-
-        Ok(())
     }
 
     /// Stop all running components in reverse registration order.
@@ -403,66 +359,69 @@ impl Registry {
     }
 }
 
-async fn start_component_snapshot(
-    components: Arc<RwLock<Vec<RegisteredComponent>>>,
-    snapshot: ComponentSnapshot,
-    cancel: CancellationToken,
+enum StartOutcome {
+    Started,
+    NotDispatched,
+    Interrupted { stopped: bool },
+    TimedOut,
+    Failed(AppError),
+}
+
+async fn start_component(
+    component: Arc<dyn Component>,
+    startup: CancellationToken,
+    _permit: OwnedSemaphorePermit,
     start_timeout: Duration,
-) -> AppResult<()> {
-    if cancel.is_cancelled() {
-        restore_state(&components, snapshot.index, snapshot.state);
-        tracing::warn!(
-            component = snapshot.name,
-            "startup cancelled before dispatch"
-        );
-        return Ok(());
+    stop_timeout: Duration,
+) -> StartOutcome {
+    if startup.is_cancelled() {
+        return StartOutcome::NotDispatched;
     }
+    // Stops further dispatch if this start fails or panics; declared after the permit, so it drops first.
+    let guard = startup.clone().drop_guard();
+    let result = tokio::select! {
+        biased;
+        () = startup.cancelled() => None,
+        result = tokio::time::timeout(start_timeout, component.start()) => Some(result),
+    };
+    match result {
+        Some(Ok(Ok(()))) => {
+            guard.disarm();
+            StartOutcome::Started
+        }
+        Some(Ok(Err(error))) => StartOutcome::Failed(error),
+        Some(Err(_)) => {
+            stop_interrupted(component.as_ref(), stop_timeout).await;
+            StartOutcome::TimedOut
+        }
+        None => StartOutcome::Interrupted {
+            stopped: stop_interrupted(component.as_ref(), stop_timeout).await,
+        },
+    }
+}
 
-    tracing::debug!(component = snapshot.name, "starting component (concurrent)");
-    let start = tokio::time::timeout(start_timeout, snapshot.component.start());
-    tokio::pin!(start);
-    tokio::select! {
-        () = cancel.cancelled() => {
-            restore_state(&components, snapshot.index, snapshot.state);
-            tracing::warn!(
-                component = snapshot.name,
-                "startup cancelled during dispatch"
+/// Best-effort stop for a component whose start did not finish, releasing partial resources.
+async fn stop_interrupted(component: &dyn Component, stop_timeout: Duration) -> bool {
+    match tokio::time::timeout(stop_timeout, component.stop()).await {
+        Ok(Ok(())) => {
+            tracing::debug!(
+                component = component.name(),
+                "stopped after interrupted start"
             );
-            Ok(())
+            true
         }
-        result = &mut start => match result {
-            Ok(Ok(())) => {
-            update_state(&components, snapshot.index, State::Running);
-            tracing::debug!(component = snapshot.name, "component started");
-            Ok(())
+        Ok(Err(error)) => {
+            tracing::error!(component = component.name(), error = %error, "cleanup after interrupted start failed");
+            false
         }
-            Ok(Err(error)) => {
-            update_state(&components, snapshot.index, State::Failed);
-            Err(error)
-        }
-            Err(_) => {
-            update_state(&components, snapshot.index, State::Failed);
-            Err(AppError::new(
-                ErrorCode::Timeout,
-                format!("component '{}' start timed out", snapshot.name),
-            ))
-        }
+        Err(_) => {
+            tracing::error!(
+                component = component.name(),
+                "cleanup after interrupted start timed out"
+            );
+            false
         }
     }
-}
-
-fn update_state(components: &Arc<RwLock<Vec<RegisteredComponent>>>, index: usize, state: State) {
-    if let Some(entry) = components.write().get_mut(index) {
-        entry.state = state;
-    }
-}
-
-fn restore_state(
-    components: &Arc<RwLock<Vec<RegisteredComponent>>>,
-    index: usize,
-    original_state: State,
-) {
-    update_state(components, index, original_state);
 }
 
 #[cfg(test)]
@@ -476,7 +435,7 @@ mod tests {
     use rskit_errors::AppError;
     use tokio_util::sync::CancellationToken;
 
-    use super::{Registry, RegistryConfig, restore_state};
+    use super::{Registry, RegistryConfig};
     use crate::{Component, Health, State};
 
     struct MockComponent {
@@ -613,10 +572,6 @@ mod tests {
         registry.register(component);
         assert!(!registry.is_empty());
         assert_eq!(registry.len(), 1);
-
-        restore_state(&registry.components, 42, State::Created);
-        restore_state(&registry.components, 0, State::Stopped);
-        assert_eq!(registry.state("svc"), Some(State::Stopped));
     }
 
     #[tokio::test]

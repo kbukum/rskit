@@ -324,7 +324,11 @@ impl<C: AppConfig> App<Built, C> {
         self.run_hooks(LifecyclePhase::BeforeStart, &self.hooks.before_start)
             .await?;
 
-        if let Err(error) = self.registry.start_all().await {
+        if let Err(error) = self
+            .registry
+            .start_all_concurrent(self.shutdown_token.clone())
+            .await
+        {
             return Err(self
                 .rollback_startup_failure(error.context("component startup failed"), false)
                 .await);

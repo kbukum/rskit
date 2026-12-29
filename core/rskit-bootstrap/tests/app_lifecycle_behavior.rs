@@ -410,8 +410,10 @@ async fn start_all_concurrent_with_cancellation() {
     });
 
     let result = reg.start_all_concurrent(cancel).await;
-    // Should complete (cancelled) without hanging
-    assert!(result.is_ok(), "cancellation should return Ok");
+    assert_eq!(
+        result.unwrap_err().code(),
+        rskit_errors::ErrorCode::Cancelled
+    );
 }
 
 #[tokio::test]
