@@ -1,6 +1,6 @@
 # Integration patterns
 
-How crates compose for common service problems. Every example compiles as part of the test suite (`examples/doc-examples`). Snippets depend on the individual crates; the `rskit-suite` facade re-exports the same types.
+How crates compose for common service problems. Every example compiles as part of the test suite (`core/doc-examples`). Snippets depend on the individual crates; the `rskit-suite` facade re-exports the same types.
 
 ## Server registered in discovery
 

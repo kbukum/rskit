@@ -1,0 +1,42 @@
+[package]
+name        = "doc-examples"
+description = "Compiles the Rust examples in the repository guides"
+version     = "0.0.0"
+edition.workspace      = true
+license.workspace      = true
+rust-version.workspace = true
+publish     = false
+
+# Compiles the Rust examples in the README, docs, and integration guide as
+# doctests (`make test-doc`), so documented APIs cannot drift.
+[lib]
+path = "lib.rs"
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+rskit            = { workspace = true }
+rskit-bootstrap  = { workspace = true }
+rskit-component  = { workspace = true }
+rskit-config     = { workspace = true }
+rskit-discovery  = { workspace = true, features = ["server"] }
+rskit-errors     = { workspace = true }
+rskit-grpc       = { workspace = true, features = ["client", "discovery"] }
+rskit-httpclient = { workspace = true }
+rskit-messaging  = { workspace = true }
+rskit-process    = { workspace = true }
+rskit-resilience = { workspace = true }
+rskit-server     = { workspace = true }
+rskit-stream     = { workspace = true }
+rskit-validation = { workspace = true }
+rskit-worker     = { workspace = true }
+
+async-trait = { workspace = true }
+futures     = { workspace = true }
+serde       = { workspace = true }
+serde_json  = { workspace = true }
+tokio       = { workspace = true }
+tokio-util  = { workspace = true }
+tower       = { workspace = true }
+validator   = { workspace = true, features = ["derive"] }

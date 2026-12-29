@@ -54,6 +54,7 @@ members = [
     "rskit-cli",
     "rskit-dataset",
     "rskit-bench",
+    "doc-examples",
 ]
 
 [workspace.package]
