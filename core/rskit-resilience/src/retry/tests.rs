@@ -307,7 +307,7 @@ async fn execute_retry_if_returning_false_stops_a_retryable_error() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn execute_times_out_a_single_slow_attempt() {
+async fn elapsed_budget_never_cancels_the_first_attempt() {
     let policy = RetryPolicy::new()
         .with_max_attempts(3)
         .with_max_elapsed_time(Duration::from_millis(50))
@@ -315,13 +315,38 @@ async fn execute_times_out_a_single_slow_attempt() {
 
     let result = policy
         .execute(|| async {
-            tokio::time::sleep(Duration::from_secs(3600)).await;
-            Ok::<(), AppError>(())
+            tokio::time::sleep(Duration::from_secs(5)).await;
+            Ok::<u8, AppError>(7)
+        })
+        .await;
+
+    assert_eq!(result.expect("the first attempt runs to completion"), 7);
+}
+
+#[tokio::test(start_paused = true)]
+async fn elapsed_budget_cuts_off_a_slow_retry() {
+    let policy = RetryPolicy::new()
+        .with_max_attempts(3)
+        .with_initial_backoff(Duration::from_millis(1))
+        .with_max_elapsed_time(Duration::from_millis(50))
+        .with_jitter(0.0);
+
+    let attempts = Arc::new(AtomicUsize::new(0));
+    let counter = Arc::clone(&attempts);
+    let result = policy
+        .execute(move || {
+            let attempt = counter.fetch_add(1, Ordering::SeqCst);
+            async move {
+                if attempt > 0 {
+                    std::future::pending::<()>().await;
+                }
+                Err::<(), AppError>(AppError::new(ErrorCode::ConnectionFailed, "down"))
+            }
         })
         .await;
 
     let err = result.unwrap_err();
-    assert_eq!(err.attempts, 1);
+    assert_eq!(err.attempts, 2);
     assert_eq!(err.last_error.code(), ErrorCode::Timeout);
 }
 
@@ -337,7 +362,7 @@ async fn execute_returns_error_for_invalid_policy() {
 }
 
 #[tokio::test]
-async fn execute_times_out_when_elapsed_budget_is_zero() {
+async fn zero_elapsed_budget_runs_one_attempt_without_retrying() {
     let policy = RetryPolicy::new()
         .with_max_attempts(3)
         .with_max_elapsed_time(Duration::ZERO);
@@ -349,13 +374,13 @@ async fn execute_times_out_when_elapsed_budget_is_zero() {
             let counter = Arc::clone(&counter);
             async move {
                 counter.fetch_add(1, Ordering::SeqCst);
-                Ok::<(), AppError>(())
+                Err::<(), AppError>(AppError::new(ErrorCode::ConnectionFailed, "down"))
             }
         })
         .await;
 
     let err = result.unwrap_err();
-    assert_eq!(err.attempts, 0);
-    assert_eq!(err.last_error.code(), ErrorCode::Timeout);
-    assert_eq!(attempts.load(Ordering::SeqCst), 0);
+    assert_eq!(err.attempts, 1);
+    assert_eq!(err.last_error.code(), ErrorCode::ConnectionFailed);
+    assert_eq!(attempts.load(Ordering::SeqCst), 1);
 }

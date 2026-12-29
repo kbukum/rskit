@@ -106,6 +106,17 @@ impl Policy {
         self.retry.is_some()
     }
 
+    /// A copy of this policy that makes a single attempt, for operations that are not safe to repeat.
+    ///
+    /// Circuit breaker, bulkhead, and rate limiter state stay shared with the original.
+    #[must_use]
+    pub fn without_retry(&self) -> Self {
+        Self {
+            retry: None,
+            ..self.clone()
+        }
+    }
+
     /// Returns the configured execution timeout, or `None` when the policy is not time-bounded.
     ///
     /// Lets a caller enforce that every remote call is time-bounded by requiring a positive timeout, without reaching into the policy's internals.
@@ -199,32 +210,9 @@ where
     Fut: Future<Output = Result<T, E>>,
     E: From<AppError> + Into<AppError>,
 {
-    if let Some(retry) = retry {
-        retry.validate().map_err(E::from)?;
-        let mut attempt = 0usize;
-        loop {
-            attempt += 1;
-            match f().await {
-                Ok(value) => return Ok(value),
-                Err(err) => {
-                    let retryable_error: AppError = err.into();
-                    let should_retry = retry
-                        .retry_if
-                        .as_ref()
-                        .map(|predicate| predicate(&retryable_error))
-                        .unwrap_or_else(|| retryable_error.is_retryable());
-                    if attempt >= retry.max_attempts || !should_retry {
-                        return Err(E::from(retryable_error));
-                    }
-                    if let Some(callback) = &retry.on_retry {
-                        callback(attempt as u32, &retryable_error);
-                    }
-                    tokio::time::sleep(retry.backoff(attempt)).await;
-                }
-            }
-        }
-    } else {
-        f().await
+    match retry {
+        Some(retry) => retry.run(f).await.map_err(|(_, error)| E::from(error)),
+        None => f().await,
     }
 }
 

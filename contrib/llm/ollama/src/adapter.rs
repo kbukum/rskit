@@ -63,7 +63,8 @@ impl OllamaAdapter {
 
         let request = Request::post(OpenAiDialect::endpoint())
             .json_body(&body)
-            .map_err(|e| AppError::internal(e).context("build Ollama request"))?;
+            .map_err(|e| AppError::internal(e).context("build Ollama request"))?
+            .idempotent();
 
         let text = send_text(
             &self.client,

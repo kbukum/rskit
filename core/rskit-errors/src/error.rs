@@ -111,6 +111,25 @@ impl AppError {
 
     // ── Convenience constructors ────────────────────────────────────────
 
+    /// Classify a non-success HTTP status.
+    ///
+    /// `408`, `429`, `500`, `502`, `503` and `504` are retryable; other `4xx` statuses are non-retryable client errors.
+    pub fn from_http_status(status: u16, message: impl Into<String>) -> Self {
+        let code = match status {
+            401 => ErrorCode::Unauthorized,
+            403 => ErrorCode::Forbidden,
+            404 | 410 => ErrorCode::NotFound,
+            408 | 504 => ErrorCode::Timeout,
+            409 => ErrorCode::Conflict,
+            429 => ErrorCode::RateLimited,
+            400..=499 => ErrorCode::InvalidInput,
+            500 => ErrorCode::Internal,
+            503 => ErrorCode::ServiceUnavailable,
+            _ => ErrorCode::ExternalService,
+        };
+        Self::new(code, message).retryable(matches!(status, 408 | 429 | 500 | 502..=504))
+    }
+
     /// Create a `ServiceUnavailable` error for the named service.
     pub fn service_unavailable(service: impl Into<String>) -> Self {
         Self::new(

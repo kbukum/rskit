@@ -2,16 +2,22 @@
 
 use crate::config::HttpClientConfig;
 use crate::request::{Request, RequestBody};
-use crate::response::Response;
+use crate::response::{Response, status_error};
 use crate::tls::apply_tls;
 use crate::transport::{
     map_transport_error, parse_header_name, parse_header_value, read_response_body, redirect_policy,
 };
 
+use http::StatusCode;
+use parking_lot::Mutex;
 use reqwest::Client;
 use rskit_errors::{AppError, AppResult, ErrorCode};
+use rskit_resilience::Policy;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
+
+/// Detail marking an error synthesized from a failed status inside the resilience policy.
+const FAILED_STATUS_DETAIL: &str = "failed_status";
 
 /// Async HTTP client with auth, headers, and error handling.
 ///
@@ -57,8 +63,55 @@ impl HttpClient {
     }
 
     /// Executes an HTTP request.
+    ///
+    /// Every response is returned, including non-success statuses. With a resilience policy, `408`, `429` and `5xx` responses are failures: the circuit breaker counts them and idempotent requests are retried, after which the last response is returned.
     pub async fn send(&self, req: Request) -> AppResult<Response> {
-        let mut response = self.execute_with_resilience(req).await?;
+        let Some(policy) = &self.config.resilience_policy else {
+            return self.attempt(&req).await;
+        };
+        let policy = if req.idempotent {
+            policy.clone()
+        } else {
+            policy.without_retry()
+        };
+
+        let rejected = Mutex::new(None);
+        let result = policy
+            .execute(|| async {
+                let response = self.attempt(&req).await?;
+                let status = response.status();
+                if status.is_server_error()
+                    || status == StatusCode::REQUEST_TIMEOUT
+                    || status == StatusCode::TOO_MANY_REQUESTS
+                {
+                    *rejected.lock() = Some(response);
+                    return Err(status_error(status).with_detail(FAILED_STATUS_DETAIL, true));
+                }
+                Ok(response)
+            })
+            .await;
+
+        match result {
+            Err(error) if error.details().contains_key(FAILED_STATUS_DETAIL) => {
+                rejected.into_inner().ok_or(error)
+            }
+            other => other,
+        }
+    }
+
+    /// Replaces the resilience policy, sharing the connection pool.
+    #[must_use]
+    pub fn with_resilience_policy(mut self, policy: Policy) -> Self {
+        self.config.resilience_policy = Some(policy);
+        self
+    }
+
+    async fn attempt(&self, req: &Request) -> AppResult<Response> {
+        let mut response = self
+            .build_request(req)?
+            .send()
+            .await
+            .map_err(map_transport_error)?;
 
         let status = response.status();
         let headers = response
@@ -75,23 +128,6 @@ impl HttpClient {
         let body = read_response_body(&mut response, self.config.max_response_body_bytes).await?;
 
         Ok(Response::new(status, headers, body))
-    }
-
-    async fn execute_with_resilience(&self, req: Request) -> AppResult<reqwest::Response> {
-        if let Some(policy) = &self.config.resilience_policy {
-            policy
-                .execute(|| async { self.execute_transport(req.clone()).await })
-                .await
-        } else {
-            self.execute_transport(req).await
-        }
-    }
-
-    async fn execute_transport(&self, req: Request) -> AppResult<reqwest::Response> {
-        self.build_request(&req)?
-            .send()
-            .await
-            .map_err(map_transport_error)
     }
 
     fn build_request(&self, req: &Request) -> AppResult<reqwest::RequestBuilder> {

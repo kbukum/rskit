@@ -4905,6 +4905,7 @@ dependencies = [
  "base64 0.22.1",
  "bytes",
  "http 1.5.0",
+ "parking_lot",
  "reqwest",
  "rskit-errors",
  "rskit-fs",

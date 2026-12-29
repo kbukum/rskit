@@ -11,7 +11,7 @@ mod client_transport_behavior {
         Auth, DestinationPolicy, HttpClient, HttpClientConfig, Request, RequestBody,
         TransportErrorKind,
     };
-    use rskit_resilience::{ConstantBackoff, Policy, RetryPolicy};
+    use rskit_resilience::{CbConfig, ConstantBackoff, Policy, RetryPolicy};
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpListener;
     use wiremock::matchers::{body_string, header, method, path, query_param};
@@ -105,6 +105,68 @@ mod client_transport_behavior {
         // error_for_status should return an error
         let result = resp.error_for_status();
         assert!(result.is_err());
+    }
+
+    fn retrying(attempts: usize) -> RetryPolicy {
+        RetryPolicy::new()
+            .with_max_attempts(attempts)
+            .with_constant_backoff(ConstantBackoff::new(Duration::from_millis(1)))
+            .with_jitter(0.0)
+    }
+
+    async fn unavailable_server(requests: u64) -> MockServer {
+        let server = MockServer::start().await;
+        Mock::given(path("/down"))
+            .respond_with(ResponseTemplate::new(503).set_body_string("busy"))
+            .expect(requests)
+            .mount(&server)
+            .await;
+        server
+    }
+
+    fn client_with_policy(server: &MockServer, policy: Policy) -> HttpClient {
+        HttpClient::new(
+            HttpClientConfig::new()
+                .with_base_url(server.uri())
+                .with_resilience_policy(policy),
+        )
+        .unwrap()
+    }
+
+    #[tokio::test]
+    async fn server_errors_are_retried_and_the_last_response_is_returned() {
+        let server = unavailable_server(3).await;
+        let client = client_with_policy(&server, Policy::new().with_retry(retrying(3)));
+
+        let response = client.get("/down").await.unwrap();
+
+        assert_eq!(response.status().as_u16(), 503);
+        assert_eq!(response.text().unwrap(), "busy");
+    }
+
+    #[tokio::test]
+    async fn non_idempotent_requests_are_retried_only_when_marked() {
+        let server = unavailable_server(4).await;
+        let client = client_with_policy(&server, Policy::new().with_retry(retrying(3)));
+
+        client.send(Request::post("/down")).await.unwrap();
+        client
+            .send(Request::post("/down").idempotent())
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn server_errors_trip_the_circuit_breaker() {
+        let server = unavailable_server(1).await;
+        let policy = Policy::new()
+            .with_circuit_breaker(CbConfig::new("http").with_max_failures(1))
+            .unwrap();
+        let client = client_with_policy(&server, policy);
+
+        assert_eq!(client.get("/down").await.unwrap().status().as_u16(), 503);
+        let rejected = client.get("/down").await.unwrap_err();
+        assert_eq!(rejected.code(), ErrorCode::ServiceUnavailable);
     }
 
     #[tokio::test]

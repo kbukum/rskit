@@ -72,6 +72,7 @@ fn gemini_request(req: &CompletionRequest, model: &str) -> AppResult<Request> {
     let endpoint = GeminiDialect::endpoint(model);
     Request::post(endpoint)
         .json_body(&body)
+        .map(Request::idempotent)
         .map_err(|e| AppError::new(ErrorCode::Internal, format!("failed to build request: {e}")))
 }
 

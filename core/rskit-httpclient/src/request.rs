@@ -24,6 +24,11 @@ pub struct Request {
 
     /// Authentication override (if None, use client default)
     pub auth: Option<Auth>,
+
+    /// Whether repeating the request is safe, so a resilience policy may retry it.
+    ///
+    /// Defaults to `true` for methods HTTP defines as idempotent (`GET`, `HEAD`, `OPTIONS`, `TRACE`, `PUT`, `DELETE`) and `false` otherwise.
+    pub idempotent: bool,
 }
 
 /// Request body.
@@ -88,6 +93,7 @@ impl Request {
 
     /// Creates a new request with the given method and path.
     pub fn new(method: Method, path: impl Into<String>) -> Self {
+        let idempotent = method.is_idempotent();
         Self {
             method,
             path: path.into(),
@@ -95,7 +101,17 @@ impl Request {
             body: None,
             query: None,
             auth: None,
+            idempotent,
         }
+    }
+
+    /// Declare that repeating this request is safe, so the resilience policy may retry it.
+    ///
+    /// Use it for read-only `POST` operations or ones the server deduplicates, such as with an idempotency key.
+    #[must_use]
+    pub fn idempotent(mut self) -> Self {
+        self.idempotent = true;
+        self
     }
 
     /// Sets the request path.

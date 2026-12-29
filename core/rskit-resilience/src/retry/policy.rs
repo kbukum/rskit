@@ -32,7 +32,7 @@ pub struct RetryPolicy {
     pub initial_backoff: Duration,
     /// Upper bound on any single backoff delay.
     pub max_backoff: Duration,
-    /// Upper bound on total retry elapsed time, including the first attempt.
+    /// Upper bound on the time spent retrying. It never cancels the first attempt.
     pub max_elapsed_time: Duration,
     /// Multiplier applied on each successive retry when using exponential backoff.
     pub backoff_factor: f64,
@@ -230,78 +230,70 @@ impl RetryPolicy {
 
     /// Execute `f`, retrying on retryable [`AppError`]s according to this policy.
     ///
+    /// [`max_elapsed_time`](Self::max_elapsed_time) bounds retrying: the first attempt is never cancelled, no retry starts once it has passed, and a retry still running at that point is cut off. Bound each attempt with the operation's own timeout or [`Policy::with_timeout`](crate::Policy::with_timeout).
+    ///
     /// Returns `Ok(T)` on first success, or `Err(RetryError)` when exhausted.
-    pub async fn execute<F, Fut, T>(&self, mut f: F) -> Result<T, RetryError>
+    pub async fn execute<F, Fut, T>(&self, f: F) -> Result<T, RetryError>
     where
         F: FnMut() -> Fut,
         Fut: std::future::Future<Output = AppResult<T>>,
     {
-        if let Err(error) = self.validate() {
-            return Err(RetryError {
-                attempts: 0,
-                last_error: error,
-            });
-        }
+        self.run(f)
+            .await
+            .map_err(|(attempts, last_error)| RetryError {
+                attempts,
+                last_error,
+            })
+    }
+
+    /// The single retry loop behind [`execute`](Self::execute) and [`Policy`](crate::Policy). Errors carry the attempt count.
+    pub(crate) async fn run<F, Fut, T, E>(&self, mut f: F) -> Result<T, (usize, AppError)>
+    where
+        F: FnMut() -> Fut,
+        Fut: std::future::Future<Output = Result<T, E>>,
+        E: Into<AppError>,
+    {
+        self.validate().map_err(|error| (0, error))?;
 
         let mut attempt = 0usize;
         let started = tokio::time::Instant::now();
         loop {
-            let Some(remaining) = self.max_elapsed_time.checked_sub(started.elapsed()) else {
-                return Err(RetryError {
-                    attempts: attempt,
-                    last_error: AppError::timeout("retry elapsed time"),
-                });
-            };
-            if remaining.is_zero() {
-                return Err(RetryError {
-                    attempts: attempt,
-                    last_error: AppError::timeout("retry elapsed time"),
-                });
-            }
-
             attempt += 1;
-            match tokio::time::timeout(remaining, f()).await {
-                Err(_) => {
-                    return Err(RetryError {
-                        attempts: attempt,
-                        last_error: AppError::timeout("retry elapsed time"),
-                    });
+            let outcome = if attempt == 1 {
+                f().await
+            } else {
+                let remaining = self.max_elapsed_time.saturating_sub(started.elapsed());
+                match tokio::time::timeout(remaining, f()).await {
+                    Ok(outcome) => outcome,
+                    Err(_) => return Err((attempt, AppError::timeout("retry elapsed time"))),
                 }
-                Ok(Ok(v)) => return Ok(v),
-                Ok(Err(e)) => {
-                    let should_retry = self
-                        .retry_if
-                        .as_ref()
-                        .map(|predicate| predicate(&e))
-                        .unwrap_or_else(|| e.is_retryable());
-                    if attempt >= self.max_attempts
-                        || !should_retry
-                        || started.elapsed() >= self.max_elapsed_time
-                    {
-                        return Err(RetryError {
-                            attempts: attempt,
-                            last_error: e,
-                        });
-                    }
-                    if let Some(cb) = &self.on_retry {
-                        cb(attempt as u32, &e);
-                    }
-                    let delay = self.backoff(attempt);
-                    tracing::debug!(
-                        attempt,
-                        delay_ms = delay.as_millis(),
-                        error = %e,
-                        "retrying after delay"
-                    );
-                    if started.elapsed().saturating_add(delay) >= self.max_elapsed_time {
-                        return Err(RetryError {
-                            attempts: attempt,
-                            last_error: e,
-                        });
-                    }
-                    tokio::time::sleep(delay).await;
-                }
+            };
+            let error: AppError = match outcome {
+                Ok(value) => return Ok(value),
+                Err(error) => error.into(),
+            };
+
+            let should_retry = self
+                .retry_if
+                .as_ref()
+                .map_or_else(|| error.is_retryable(), |predicate| predicate(&error));
+            if attempt >= self.max_attempts || !should_retry {
+                return Err((attempt, error));
             }
+            let delay = self.backoff(attempt);
+            if started.elapsed().saturating_add(delay) >= self.max_elapsed_time {
+                return Err((attempt, error));
+            }
+            if let Some(callback) = &self.on_retry {
+                callback(attempt as u32, &error);
+            }
+            tracing::debug!(
+                attempt,
+                delay_ms = delay.as_millis(),
+                error = %error,
+                "retrying after delay"
+            );
+            tokio::time::sleep(delay).await;
         }
     }
 

@@ -65,6 +65,7 @@ fn openai_request(req: &CompletionRequest) -> AppResult<Request> {
     let body = OpenAiDialect::build_body(req)?;
     Request::post(OpenAiDialect::endpoint())
         .json_body(&body)
+        .map(Request::idempotent)
         .map_err(|e| AppError::new(ErrorCode::Internal, format!("failed to build request: {e}")))
 }
 

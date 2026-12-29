@@ -18,7 +18,6 @@ pub struct EmbeddingProvider {
     client: HttpClient,
     model: String,
     dimensions: Option<usize>,
-    policy: Option<Policy>,
 }
 
 impl EmbeddingProvider {
@@ -36,14 +35,13 @@ impl EmbeddingProvider {
             client,
             model: cfg.embedding_model.clone(),
             dimensions: cfg.embedding_dimensions,
-            policy: None,
         })
     }
 
-    /// Inject a resilience policy for outbound embedding requests.
+    /// Replace the transport resilience policy for outbound embedding requests.
     #[must_use]
     pub fn with_policy(mut self, policy: Policy) -> Self {
-        self.policy = Some(policy);
+        self.client = self.client.with_resilience_policy(policy);
         self
     }
 }
@@ -129,44 +127,22 @@ impl Provider for EmbeddingProvider {
 
             let request = Request::post("/embeddings")
                 .json_body(&body)
-                .map_err(|e| AppError::internal(e).context("build embedding request"))?;
+                .map_err(|e| AppError::internal(e).context("build embedding request"))?
+                .idempotent();
 
-            let policy = self.policy.clone();
-            let response = if let Some(policy) = policy {
-                let request = request.clone();
-                policy
-                    .execute(|| {
-                        let request = request.clone();
-                        async move {
-                            let resp = self.client.send(request).await?;
-                            if !resp.is_success() {
-                                let status = resp.status_u16();
-                                let text = resp.text_or_diagnostic();
-                                return Err(AppError::new(
-                                    ErrorCode::ExternalService,
-                                    format!("embedding API returned HTTP {status}"),
-                                )
-                                .with_detail("status", status.to_string())
-                                .with_detail("body", text));
-                            }
-                            Ok(resp)
-                        }
-                    })
-                    .await?
-            } else {
-                let resp = self.client.send(request).await?;
-                if !resp.is_success() {
-                    let status = resp.status_u16();
-                    let text = resp.text_or_diagnostic();
-                    return Err(AppError::new(
-                        ErrorCode::ExternalService,
+            let response = self
+                .client
+                .send(request)
+                .await?
+                .error_for_status_with(|response| {
+                    let status = response.status.as_u16();
+                    AppError::from_http_status(
+                        status,
                         format!("embedding API returned HTTP {status}"),
                     )
                     .with_detail("status", status.to_string())
-                    .with_detail("body", text));
-                }
-                resp
-            };
+                    .with_detail("body", response.body)
+                })?;
 
             let result: EmbeddingResponse = response
                 .json()
@@ -355,7 +331,7 @@ mod tests {
             .await
             .unwrap_err();
 
-        assert_eq!(err.code(), ErrorCode::ExternalService);
+        assert_eq!(err.code(), ErrorCode::ServiceUnavailable);
         assert!(err.message().contains("embedding API returned HTTP 503"));
         server.await.unwrap();
     }
