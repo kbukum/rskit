@@ -11,6 +11,7 @@ use crate::options::{CleanOptions, FetchOptions, PushOptions, SignOptions};
 use crate::types::{Branch, BranchFilter, Remote, Signature, Tag};
 
 use super::GitCli;
+use super::operand::operand;
 use super::runner::SIGNING_TIMEOUT;
 
 impl GitCli {
@@ -70,12 +71,17 @@ impl RefManager for GitCli {
     }
 
     fn create_branch(&self, name: &str, target: &str) -> AppResult<()> {
-        self.run(&["branch", "--", name, target])?;
+        self.run(&[
+            "branch",
+            "--",
+            operand("branch", name)?,
+            operand("revision", target)?,
+        ])?;
         Ok(())
     }
 
     fn delete_branch(&self, name: &str) -> AppResult<()> {
-        let args = ["branch", "-d", "--", name];
+        let args = ["branch", "-d", "--", operand("branch", name)?];
         let output = self.run_result(&args)?;
         if output.success() {
             return Ok(());
@@ -87,6 +93,8 @@ impl RefManager for GitCli {
     }
 
     fn create_tag(&self, name: &str, target: &str, message: Option<&str>) -> AppResult<()> {
+        let name = operand("tag", name)?;
+        let target = operand("revision", target)?;
         if let Some(message) = message {
             self.run(&["tag", "-a", "-m", message, "--", name, target])?;
         } else {
@@ -134,8 +142,8 @@ impl RefManager for GitCli {
             "-m".to_string(),
             message.to_string(),
             "--".to_string(),
-            name.to_string(),
-            target.to_string(),
+            operand("tag", name)?.to_string(),
+            operand("revision", target)?.to_string(),
         ]);
         let refs = args.iter().map(String::as_str).collect::<Vec<_>>();
         let output = self.run_result_with_timeout(&refs, Some(SIGNING_TIMEOUT))?;
@@ -146,7 +154,7 @@ impl RefManager for GitCli {
     }
 
     fn delete_tag(&self, name: &str) -> AppResult<()> {
-        let args = ["tag", "-d", "--", name];
+        let args = ["tag", "-d", "--", operand("tag", name)?];
         let output = self.run_result(&args)?;
         if output.success() {
             return Ok(());
@@ -249,9 +257,7 @@ impl RemoteManager for GitCli {
             args.push("--depth".to_string());
             args.push(depth.to_string());
         }
-        args.extend(opts.extra_args);
-        args.push(remote.to_string());
-        args.extend(opts.refspecs);
+        push_remote_operands(&mut args, remote, &opts.refspecs)?;
 
         let refs = args.iter().map(String::as_str).collect::<Vec<_>>();
         self.run(&refs)?;
@@ -264,9 +270,7 @@ impl RemoteManager for GitCli {
         if opts.force {
             args.push("--force".to_string());
         }
-        args.extend(opts.extra_args);
-        args.push(remote.to_string());
-        args.extend(opts.refspecs);
+        push_remote_operands(&mut args, remote, &opts.refspecs)?;
 
         let refs = args.iter().map(String::as_str).collect::<Vec<_>>();
         self.run(&refs)?;
@@ -299,7 +303,7 @@ impl ConfigReader for GitCli {
     }
 
     fn config_get_all(&self, key: &str) -> AppResult<Vec<String>> {
-        let output = run_allow_empty(self, &["config", "--get-all", key])?;
+        let output = run_allow_empty(self, &["config", "--get-all", operand("key", key)?])?;
         Ok(String::from_utf8_lossy(&output)
             .lines()
             .filter(|line| !line.trim().is_empty())
@@ -308,7 +312,8 @@ impl ConfigReader for GitCli {
     }
 
     fn config_set(&self, key: &str, value: &str) -> AppResult<()> {
-        self.run(&["config", key, value])?;
+        // Git stops parsing options at the key, so the value may start with '-'.
+        self.run(&["config", operand("key", key)?, value])?;
         Ok(())
     }
 }
@@ -343,7 +348,6 @@ impl Maintainer for GitCli {
         } else {
             args.push("-n".to_string());
         }
-        args.extend(opts.extra_args);
 
         let refs = args.iter().map(String::as_str).collect::<Vec<_>>();
         let output = self.run(&refs)?;
@@ -357,6 +361,18 @@ impl Maintainer for GitCli {
             })
             .collect())
     }
+}
+
+fn push_remote_operands(
+    args: &mut Vec<String>,
+    remote: &str,
+    refspecs: &[String],
+) -> AppResult<()> {
+    args.push(operand("remote", remote)?.to_string());
+    for refspec in refspecs {
+        args.push(operand("refspec", refspec)?.to_string());
+    }
+    Ok(())
 }
 
 fn run_allow_empty(backend: &GitCli, args: &[&str]) -> AppResult<Vec<u8>> {

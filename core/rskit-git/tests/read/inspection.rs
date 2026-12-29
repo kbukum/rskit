@@ -274,7 +274,6 @@ fn blame_reports_line_commit_history() {
                 start_line: Some(2),
                 end_line: Some(3),
                 ignore_whitespace: false,
-                ..Default::default()
             }),
         )
         .unwrap();
@@ -321,7 +320,6 @@ fn rev_parse_describe_grep_and_show_read_repository_objects() {
                 ignore_case: true,
                 line_numbers: true,
                 pathspecs: vec!["docs".to_string()],
-                ..Default::default()
             }),
         )
         .unwrap();

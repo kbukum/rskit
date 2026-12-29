@@ -8,6 +8,7 @@ use crate::types::{MergeResult, Oid, RebaseResult, ResetMode, StashEntry};
 use crate::write::{CheckoutManager, CherryPicker, Merger, Rebaser, Resetter, Stasher};
 
 use super::GitCli;
+use super::operand::operand;
 
 impl Merger for GitCli {
     fn merge(&self, branch: &str, opts: Option<&MergeOptions>) -> AppResult<MergeResult> {
@@ -23,9 +24,8 @@ impl Merger for GitCli {
             args.push("-m".to_string());
             args.push(message);
         }
-        args.extend(opts.extra_args);
         args.push("--".to_string());
-        args.push(branch.to_string());
+        args.push(operand("branch", branch)?.to_string());
 
         let refs = args.iter().map(String::as_str).collect::<Vec<_>>();
         match self.run(&refs) {
@@ -66,8 +66,7 @@ impl Rebaser for GitCli {
         if opts.autosquash {
             args.push("--autosquash".to_string());
         }
-        args.extend(opts.extra_args);
-        args.push(onto.to_string());
+        args.push(operand("revision", onto)?.to_string());
 
         let refs = args.iter().map(String::as_str).collect::<Vec<_>>();
         let old_head = self.rev_parse("HEAD").ok();
@@ -148,8 +147,7 @@ impl CherryPicker for GitCli {
         if opts.no_commit {
             args.push("--no-commit".to_string());
         }
-        args.extend(opts.extra_args);
-        args.push(commit.to_string());
+        args.push(operand("commit", commit)?.to_string());
 
         let refs = args.iter().map(String::as_str).collect::<Vec<_>>();
         self.run(&refs)?;
@@ -174,7 +172,7 @@ impl Resetter for GitCli {
             ResetMode::Soft => "--soft",
             ResetMode::Hard => "--hard",
         };
-        self.run(&["reset", mode, target])?;
+        self.run(&["reset", mode, operand("revision", target)?])?;
         Ok(())
     }
 }
@@ -188,13 +186,12 @@ impl CheckoutManager for GitCli {
         }
         if let Some(branch) = opts.create_branch {
             args.push("-b".to_string());
-            args.push(branch);
+            args.push(operand("branch", &branch)?.to_string());
         }
         if opts.detach {
             args.push("--detach".to_string());
         }
-        args.extend(opts.extra_args);
-        args.push(ref_name.to_string());
+        args.push(operand("ref", ref_name)?.to_string());
 
         let refs = args.iter().map(String::as_str).collect::<Vec<_>>();
         self.run(&refs)?;
@@ -362,7 +359,6 @@ mod tests {
                     force: true,
                     create_branch: Some("feature".to_string()),
                     detach: false,
-                    extra_args: Vec::new(),
                 }),
             )
             .unwrap();

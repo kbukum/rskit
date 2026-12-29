@@ -110,6 +110,15 @@ pub enum GitError {
         key: String,
     },
 
+    /// A value git would parse as an option, or an empty value, was passed as a revision, ref, remote, or key.
+    #[error("invalid {kind}: {value:?} must not be empty or start with '-'")]
+    InvalidOperand {
+        /// Operand role, for example `revision`.
+        kind: &'static str,
+        /// Rejected value.
+        value: String,
+    },
+
     /// No merge base exists between the two commits.
     #[error("no merge base found between {a} and {b}")]
     NoMergeBase {
@@ -269,6 +278,10 @@ impl From<GitError> for AppError {
             )
             .with_detail(RSKIT_GIT_ERROR, FILE_TOO_LARGE),
             GitError::InvalidConfigKey { key } => AppError::invalid_input("key", key),
+            GitError::InvalidOperand { kind, value } => AppError::invalid_input(
+                kind,
+                format!("{value:?} must not be empty or start with '-'"),
+            ),
             GitError::NoMergeBase { a, b } => {
                 AppError::not_found("merge base", Some(&format!("{a}..{b}")))
             }

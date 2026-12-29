@@ -391,7 +391,6 @@ fn local_fetch_and_push_respect_explicit_refspec_options() {
                 refspecs: vec![format!(
                     "refs/heads/{source_branch}:refs/heads/{source_branch}"
                 )],
-                ..Default::default()
             }),
         )
         .expect("push update to local bare repo");
@@ -482,10 +481,16 @@ fn cli_backend_covers_local_ref_remote_config_and_clean_paths() {
     cli.push(
         "origin",
         Some(&PushOptions {
-            extra_args: vec!["-u".to_string()],
             refspecs: vec![format!("refs/heads/{branch}:refs/heads/{branch}")],
             ..Default::default()
         }),
+    )
+    .unwrap();
+    cli.config_set(&format!("branch.{branch}.remote"), "origin")
+        .unwrap();
+    cli.config_set(
+        &format!("branch.{branch}.merge"),
+        &format!("refs/heads/{branch}"),
     )
     .unwrap();
     cli.fetch(
@@ -494,7 +499,6 @@ fn cli_backend_covers_local_ref_remote_config_and_clean_paths() {
             prune: true,
             depth: Some(1),
             refspecs: vec![format!("refs/heads/{branch}:refs/remotes/origin/{branch}")],
-            ..Default::default()
         }),
     )
     .unwrap();

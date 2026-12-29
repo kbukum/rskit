@@ -4,9 +4,6 @@ use std::time::SystemTime;
 
 use crate::types::{SignFormat, Signature};
 
-/// Raw extra CLI-style arguments preserved for implementation-specific usage.
-pub type ExtraArgs = Vec<String>;
-
 /// Controls repository initialization.
 #[derive(Debug, Clone, Default)]
 pub struct InitOptions {
@@ -37,8 +34,6 @@ pub struct LogOptions {
     pub since: Option<SystemTime>,
     /// Upper inclusive time bound.
     pub until: Option<SystemTime>,
-    /// Implementation-specific passthrough arguments.
-    pub extra_args: ExtraArgs,
 }
 
 /// Controls blame output.
@@ -50,8 +45,6 @@ pub struct BlameOptions {
     pub end_line: Option<usize>,
     /// Whether to ignore whitespace-only changes.
     pub ignore_whitespace: bool,
-    /// Implementation-specific passthrough arguments.
-    pub extra_args: ExtraArgs,
 }
 
 /// Controls `git describe`-style inspection.
@@ -61,8 +54,6 @@ pub struct DescribeOptions {
     pub annotated_tags_only: bool,
     /// Include long format output even when on an exact tag.
     pub long: bool,
-    /// Implementation-specific passthrough arguments.
-    pub extra_args: ExtraArgs,
 }
 
 /// Controls `git grep`-style inspection.
@@ -74,8 +65,6 @@ pub struct GrepOptions {
     pub ignore_case: bool,
     /// Whether to include line numbers in backend command composition.
     pub line_numbers: bool,
-    /// Implementation-specific passthrough arguments.
-    pub extra_args: ExtraArgs,
 }
 
 /// Controls commit creation.
@@ -89,8 +78,6 @@ pub struct CommitOptions {
     pub sign: bool,
     /// Whether to amend the current commit.
     pub amend: bool,
-    /// Implementation-specific passthrough arguments.
-    pub extra_args: ExtraArgs,
 }
 
 /// Controls merge behavior.
@@ -102,8 +89,6 @@ pub struct MergeOptions {
     pub squash: bool,
     /// Optional merge commit message.
     pub message: Option<String>,
-    /// Implementation-specific passthrough arguments.
-    pub extra_args: ExtraArgs,
 }
 
 /// Controls rebase behavior.
@@ -113,8 +98,6 @@ pub struct RebaseOptions {
     pub interactive: bool,
     /// Whether to enable autosquash semantics.
     pub autosquash: bool,
-    /// Implementation-specific passthrough arguments.
-    pub extra_args: ExtraArgs,
 }
 
 /// Controls cherry-pick behavior.
@@ -124,8 +107,6 @@ pub struct CherryPickOptions {
     pub mainline: Option<usize>,
     /// Apply changes without committing.
     pub no_commit: bool,
-    /// Implementation-specific passthrough arguments.
-    pub extra_args: ExtraArgs,
 }
 
 /// Controls checkout behavior.
@@ -137,8 +118,6 @@ pub struct CheckoutOptions {
     pub create_branch: Option<String>,
     /// Detach HEAD at the target ref.
     pub detach: bool,
-    /// Implementation-specific passthrough arguments.
-    pub extra_args: ExtraArgs,
 }
 
 /// Controls fetch behavior.
@@ -150,8 +129,6 @@ pub struct FetchOptions {
     pub depth: Option<usize>,
     /// Refspec overrides.
     pub refspecs: Vec<String>,
-    /// Implementation-specific passthrough arguments.
-    pub extra_args: ExtraArgs,
 }
 
 /// Controls push behavior.
@@ -161,8 +138,6 @@ pub struct PushOptions {
     pub force: bool,
     /// Refspec overrides.
     pub refspecs: Vec<String>,
-    /// Implementation-specific passthrough arguments.
-    pub extra_args: ExtraArgs,
 }
 
 /// Controls repository cleaning operations.
@@ -174,8 +149,6 @@ pub struct CleanOptions {
     pub ignored: bool,
     /// Require force semantics for destructive cleanup.
     pub force: bool,
-    /// Implementation-specific passthrough arguments.
-    pub extra_args: ExtraArgs,
 }
 
 /// Controls how a signed annotated tag is signed.

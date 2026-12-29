@@ -9,6 +9,7 @@ rskit is a library: callers own deployment, so these items cover what the crates
 | Parsers of external input do not panic | Fuzz targets in [`fuzz/`](../fuzz/fuzz_targets/), run by [deep tests](workflows/deep-tests.yml); `toven run readiness` requires them |
 | Subprocesses never go through a shell | `argv_only_execution_prevents_shell_injection` (`rskit-process` integration tests) |
 | Git ignores a hook's repository variables | `explicit_directory_operations_leave_the_hook_repository_untouched` (`rskit-git`), `scripts/tests/test_hook_environment.py` |
+| Caller values never reach git as options | `option_like_operands_are_rejected_without_side_effects` (`rskit-git`) |
 | SQL identifiers are validated and values bound | `rejects_unsafe_column_identifiers`, `tenant_value_is_bound_data_not_identifier` (`rskit-database`) |
 | Root-confined paths cannot escape | `rejects_existing_paths_outside_root` (`rskit-fs` path tests) |
 | Archive extraction rejects traversal and symlinks | `extract_tar_gz_rejects_a_traversal_member` and the symlink cases (`rskit-fs` archive tests) |

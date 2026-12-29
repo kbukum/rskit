@@ -3,6 +3,7 @@
 pub mod auth;
 mod manage;
 mod oid;
+mod operand;
 mod read;
 mod runner;
 #[cfg(test)]
