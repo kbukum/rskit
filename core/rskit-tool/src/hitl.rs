@@ -7,6 +7,7 @@
 //! not here, to preserve module layering.
 
 use async_trait::async_trait;
+use regex::Regex;
 use rskit_errors::{AppError, AppResult};
 use rskit_schema::Json;
 
@@ -66,7 +67,7 @@ impl SensitivityEvaluator for DenyOnSensitive {
         envelope: &Envelope,
     ) -> AppResult<Decision> {
         for predicate in &envelope.sensitive_invocations {
-            if predicate_matches(&call.input, predicate) {
+            if predicate_matches(&call.input, predicate)? {
                 return Ok(Decision::Deny(format!(
                     "tool {:?} matches sensitive predicate at {:?}",
                     call.name, predicate.jsonpath
@@ -104,73 +105,92 @@ pub fn denied_error(reason: impl Into<String>) -> AppError {
     AppError::forbidden(reason.into())
 }
 
-fn predicate_matches(input: &ToolInput, predicate: &SensitivePredicate) -> bool {
-    let Some(value) = select_jsonpath(input.as_json(), &predicate.jsonpath) else {
-        return false;
+fn predicate_matches(input: &ToolInput, predicate: &SensitivePredicate) -> AppResult<bool> {
+    let value = match select_jsonpath(input.as_json(), &predicate.jsonpath) {
+        Selection::Missing => return Ok(false),
+        // The predicate cannot be applied to each element, so treat the call as sensitive.
+        Selection::Array => return Ok(true),
+        Selection::Value(value) => value,
     };
-    match &predicate.matcher {
+    // A value of the wrong type cannot be checked, so it counts as sensitive.
+    Ok(match &predicate.matcher {
         SensitiveMatcher::Exists => true,
         SensitiveMatcher::Equals(expected) => value == expected,
-        SensitiveMatcher::Regex(pattern) => value
-            .as_str()
-            .is_some_and(|text| regex_matches(pattern, text)),
-        SensitiveMatcher::Gt(threshold) => value.as_f64().is_some_and(|n| n > *threshold),
-        SensitiveMatcher::Lt(threshold) => value.as_f64().is_some_and(|n| n < *threshold),
+        SensitiveMatcher::Regex(pattern) => {
+            let regex = compile_regex(pattern)?;
+            value.as_str().is_none_or(|text| regex.is_match(text))
+        }
+        SensitiveMatcher::Gt(threshold) => value.as_f64().is_none_or(|n| n > *threshold),
+        SensitiveMatcher::Lt(threshold) => value.as_f64().is_none_or(|n| n < *threshold),
+    })
+}
+
+/// Rejects predicates that could silently never match.
+pub(crate) fn validate_predicate(predicate: &SensitivePredicate) -> AppResult<()> {
+    let path = strip_root(&predicate.jsonpath);
+    if !path.is_empty()
+        && path
+            .split('.')
+            .any(|segment| segment.is_empty() || segment.contains(['[', ']', '*']))
+    {
+        return Err(AppError::invalid_input(
+            "sensitive_invocations",
+            format!("unsupported jsonpath {:?}", predicate.jsonpath),
+        ));
+    }
+    match &predicate.matcher {
+        SensitiveMatcher::Regex(pattern) => compile_regex(pattern).map(drop),
+        SensitiveMatcher::Gt(threshold) | SensitiveMatcher::Lt(threshold)
+            if !threshold.is_finite() =>
+        {
+            Err(AppError::invalid_input(
+                "sensitive_invocations",
+                "threshold must be finite",
+            ))
+        }
+        _ => Ok(()),
     }
 }
 
-fn select_jsonpath<'a>(value: &'a Json, path: &str) -> Option<&'a Json> {
+fn compile_regex(pattern: &str) -> AppResult<Regex> {
+    Regex::new(pattern).map_err(|error| {
+        AppError::invalid_input(
+            "sensitive_invocations",
+            format!("invalid regex {pattern:?}"),
+        )
+        .with_cause(error)
+    })
+}
+
+enum Selection<'a> {
+    Missing,
+    Array,
+    Value(&'a Json),
+}
+
+fn strip_root(path: &str) -> &str {
     let trimmed = path.trim();
     let after_root = trimmed.strip_prefix('$').unwrap_or(trimmed);
-    let after_root = after_root.strip_prefix('.').unwrap_or(after_root);
-    if after_root.is_empty() {
-        return Some(value);
+    after_root.strip_prefix('.').unwrap_or(after_root)
+}
+
+fn select_jsonpath<'a>(value: &'a Json, path: &str) -> Selection<'a> {
+    let path = strip_root(path);
+    if path.is_empty() {
+        return Selection::Value(value);
     }
     let mut cursor = value;
-    for segment in after_root.split('.') {
-        if segment.is_empty() {
-            return None;
-        }
+    for segment in path.split('.') {
         match cursor {
-            Json::Object(map) => {
-                cursor = map.get(segment)?;
-            }
-            _ => return None,
+            Json::Object(map) => match map.get(segment) {
+                Some(next) => cursor = next,
+                None => return Selection::Missing,
+            },
+            Json::Array(_) => return Selection::Array,
+            _ => return Selection::Missing,
         }
     }
-    Some(cursor)
-}
-
-fn regex_matches(pattern: &str, text: &str) -> bool {
-    // Compile-and-match without pulling in a regex crate dep —
-    // this is a small glob-style helper that supports `.` (any char) and `.*` (any run).
-    // Implementations that need full PCRE should provide a custom evaluator.
-    glob_like_match(pattern, text)
-}
-
-fn glob_match_rec(pattern: &[char], text: &[char]) -> bool {
-    match (pattern.first(), text.first()) {
-        (None, None) => true,
-        (Some('.'), Some(_)) if pattern.get(1) == Some(&'*') => {
-            for split in 0..=text.len() {
-                if glob_match_rec(&pattern[2..], &text[split..]) {
-                    return true;
-                }
-            }
-            false
-        }
-        (Some('.'), Some(_)) => glob_match_rec(&pattern[1..], &text[1..]),
-        (Some(pattern_char), Some(text_char)) if pattern_char == text_char => {
-            glob_match_rec(&pattern[1..], &text[1..])
-        }
-        _ => false,
-    }
-}
-
-fn glob_like_match(pattern: &str, text: &str) -> bool {
-    let pattern_chars: Vec<char> = pattern.chars().collect();
-    let text_chars: Vec<char> = text.chars().collect();
-    glob_match_rec(&pattern_chars, &text_chars)
+    Selection::Value(cursor)
 }
 
 #[cfg(test)]
@@ -309,30 +329,22 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn deny_on_sensitive_ignores_invalid_or_non_scalar_paths() {
+    async fn deny_on_sensitive_ignores_missing_paths() {
         let evaluator = DenyOnSensitive;
         let ctx = Context::new();
         let env = envelope(vec![
             SensitivePredicate {
-                jsonpath: "$.nested.".to_owned(),
+                jsonpath: "$.nested.missing".to_owned(),
                 matcher: SensitiveMatcher::Exists,
             },
             SensitivePredicate {
-                jsonpath: "$.nested.count".to_owned(),
+                jsonpath: "$.other.count".to_owned(),
                 matcher: SensitiveMatcher::Gt(1.0),
-            },
-            SensitivePredicate {
-                jsonpath: "$.nested.label".to_owned(),
-                matcher: SensitiveMatcher::Regex("secret.*".to_owned()),
             },
         ]);
 
         let decision = evaluator
-            .evaluate(
-                &ctx,
-                &call(json!({"nested": {"count": "many", "label": 7}})),
-                &env,
-            )
+            .evaluate(&ctx, &call(json!({"nested": {"label": 7}})), &env)
             .await
             .unwrap();
 
@@ -366,12 +378,50 @@ mod tests {
     }
 
     #[test]
-    fn glob_like_match_handles_empty_and_wildcard_cases() {
-        assert!(glob_like_match("", ""));
-        assert!(glob_like_match("a.c", "abc"));
-        assert!(glob_like_match("a.*c", "abbbbbc"));
-        assert!(!glob_like_match("a.*z", "abbbbbc"));
-        assert!(!glob_like_match("abc", ""));
+    fn missing_paths_are_not_sensitive() {
+        assert!(matches!(
+            select_jsonpath(&json!({"nested": 1}), "$.nested.value"),
+            Selection::Missing
+        ));
+    }
+
+    #[tokio::test]
+    async fn deny_on_sensitive_uses_real_regex_and_fails_closed_on_type_mismatch() {
+        let env = envelope(vec![
+            SensitivePredicate {
+                jsonpath: "$.command".to_owned(),
+                matcher: SensitiveMatcher::Regex(r"^(rm|dd)\s".to_owned()),
+            },
+            SensitivePredicate {
+                jsonpath: "$.amount".to_owned(),
+                matcher: SensitiveMatcher::Gt(100.0),
+            },
+        ]);
+        for input in [
+            json!({"command": "rm -rf /"}),
+            json!({"command": ["rm", "-rf"]}),
+            json!({"amount": "1000000"}),
+        ] {
+            let decision = DenyOnSensitive
+                .evaluate(&Context::new(), &call(input.clone()), &env)
+                .await
+                .unwrap();
+            assert!(matches!(decision, Decision::Deny(_)), "{input}");
+        }
+    }
+
+    #[tokio::test]
+    async fn deny_on_sensitive_errors_on_an_invalid_regex() {
+        let env = envelope(vec![SensitivePredicate {
+            jsonpath: "$.command".to_owned(),
+            matcher: SensitiveMatcher::Regex("(".to_owned()),
+        }]);
+
+        let result = DenyOnSensitive
+            .evaluate(&Context::new(), &call(json!({"command": "x"})), &env)
+            .await;
+
+        assert!(result.is_err());
     }
 
     #[tokio::test]

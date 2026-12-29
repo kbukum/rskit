@@ -91,12 +91,20 @@ impl<S: Store> Manager<S> {
             config.prefix.clone()
         };
 
-        let grace_ends_at = Timestamp::now()
-            .checked_add(config.grace_period)
-            .map_err(|error| {
-                AppError::invalid_input("grace_period", "rotation grace deadline is out of range")
+        let mut grace_ends_at =
+            Timestamp::now()
+                .checked_add(config.grace_period)
+                .map_err(|error| {
+                    AppError::invalid_input(
+                        "grace_period",
+                        "rotation grace deadline is out of range",
+                    )
                     .with_cause(error)
-            })?;
+                })?;
+        // Rotation must never extend the old key's lifetime.
+        if let Some(expires_at) = old_key.expires_at {
+            grace_ends_at = grace_ends_at.min(expires_at);
+        }
 
         let (issued, record) = self
             .issue_key(KeySpec {
@@ -130,8 +138,51 @@ mod tests {
     use jiff::Timestamp;
 
     use super::{KeySpec, RotationConfig};
-    use crate::apikey::Store;
     use crate::apikey::test_support::manager;
+    use crate::apikey::{Store, validate};
+
+    #[tokio::test]
+    async fn expiry_ends_a_key_even_inside_its_grace_period() {
+        let manager = manager();
+        let soon = Timestamp::now()
+            .checked_add(jiff::SignedDuration::from_hours(1))
+            .unwrap();
+        let (issued, _) = manager
+            .issue_key(KeySpec {
+                key_id: String::from("key-1"),
+                owner_id: String::from("user-1"),
+                name: String::from("primary"),
+                prefix: String::from("pk"),
+                scopes: vec![],
+                expires_at: Some(soon),
+            })
+            .await
+            .unwrap();
+
+        let rotation = manager
+            .rotate_key(
+                "key-1",
+                RotationConfig {
+                    new_key_id: String::from("key-2"),
+                    ..RotationConfig::default()
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(rotation.grace_ends_at, soon);
+
+        let mut old = manager.store().get_by_id("key-1").await.unwrap();
+        old.expires_at = Some(Timestamp::UNIX_EPOCH);
+        old.grace_ends_at = Some(soon);
+        assert!(validate(&old).is_err());
+        assert!(
+            manager
+                .validate_key_with_scopes(&issued.plain_key, &[])
+                .await
+                .is_ok(),
+            "the old key stays usable until the earlier deadline"
+        );
+    }
 
     #[tokio::test]
     async fn issue_validate_and_rotate_key() {

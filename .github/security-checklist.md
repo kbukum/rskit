@@ -25,6 +25,9 @@ rskit is a library: callers own deployment, so these items cover what the crates
 | Symmetric JWT signing needs explicit opt-in | `codec_rejects_symmetric_hmac_without_explicit_opt_in` (`rskit-auth`) |
 | Malformed password hashes are errors, not mismatches | `verify_reports_unsupported_hash_as_error_not_mismatch` (`rskit-auth`) |
 | Authorization denies by default and deny overrides grants | `default_deny_applies_when_nothing_matches`, `explicit_deny_overrides_role_grants` (`rskit-authz`) |
+| Deny rules fail closed on missing attributes and malformed rules are rejected | `deny_policies_fail_closed_when_an_attribute_is_missing`, `malformed_policies_and_permissions_are_rejected` (`rskit-authz`) |
+| Sensitive tool predicates fail closed | `deny_on_sensitive_uses_real_regex_and_fails_closed_on_type_mismatch`, `register_rejects_malformed_sensitive_predicates` (`rskit-tool`) |
+| API key rotation never extends a key's lifetime | `expiry_ends_a_key_even_inside_its_grace_period` (`rskit-auth`) |
 | Ciphertext does not open with another key | `test_decrypt_with_wrong_key_fails` (`rskit-encryption`) |
 | Sensitive fields are masked in logs and HTTP debug output | `rskit-logging` masking tests; `body_accessors_and_debug_do_not_expose_body_contents` (`rskit-httpclient`) |
 

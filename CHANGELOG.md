@@ -35,6 +35,10 @@ Notable changes, following [Keep a Changelog](https://keepachangelog.com/en/1.1.
 
 ### Security
 
+- **Breaking (tool)**: sensitive-invocation regexes use real regular expressions with search semantics (anchor with `^…$` for a full match), values of the wrong type or arrays count as sensitive, and `Registry::register` rejects malformed predicates.
+- **Breaking (skill)**: `WarnOnlyVerifier` no longer reports signed manifests as `Verified`; it warns because no signature is checked.
+- **Breaking (authz)**: deny policies now apply when a referenced attribute is missing, and `Engine::new` rejects malformed conditions and policies without actions or resources.
+- **Breaking (auth)**: rotation never extends an expiring API key, and validation enforces both expiry and grace. `Key::is_expired_past_grace` is now `Key::is_expired`.
 - **Breaking (httpclient, storage-supabase)**: cross-origin redirects are refused, because custom credential headers such as `x-api-key` or `apikey` followed them. The Supabase store follows no redirects. `HttpClient::from_parts` and `SupabaseStore::new_with_client` are removed because an injected client could not enforce this.
 - **Breaking (fs)**: archive extraction no longer restores setuid, setgid, sticky, or group/world write bits from untrusted archives.
 - **Breaking (media-ffmpeg)**: every string placed in a filtergraph is escaped for both parsing levels, closing filter injection that bypassed `path_root`. Invalid colors and parameter types are errors, LUT and HLS segment paths are confined, RTMP outputs require an `rtmp(s)://` URL, and unknown filter names or arbitrary `OutputConfig::extra` options require `Config::with_raw_passthrough`.
