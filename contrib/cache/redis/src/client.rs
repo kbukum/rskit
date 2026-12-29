@@ -26,9 +26,7 @@ impl RedisClient {
                 "redis operation_timeout must be greater than zero",
             ));
         }
-        let client = redis::Client::open(config.connection_url()).map_err(|e| {
-            AppError::new(ErrorCode::ConnectionFailed, "invalid redis connection URL").with_cause(e)
-        })?;
+        let client = config.client()?;
         let manager = timeout(
             config.connect_timeout,
             redis::aio::ConnectionManager::new(client),

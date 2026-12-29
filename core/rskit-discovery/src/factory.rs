@@ -65,17 +65,7 @@ impl DiscoveryRegistry {
         registry.register(
             "consul",
             Box::new(|config| {
-                let addr = if config.addr.is_empty() {
-                    "localhost:8500"
-                } else {
-                    &config.addr
-                };
-                let token = if config.token.is_empty() {
-                    None
-                } else {
-                    Some(config.token.clone())
-                };
-                let consul = Arc::new(crate::consul::ConsulDiscovery::new(addr, token)?);
+                let consul = Arc::new(crate::consul::ConsulDiscovery::new(config)?);
                 Ok((consul.clone(), consul))
             }),
         );

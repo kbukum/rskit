@@ -15,14 +15,16 @@ keywords               = ["cache", "redis", "adapter"]
 
 [dependencies]
 async-trait = { workspace = true }
-redis = { workspace = true, features = ["tokio-comp", "connection-manager"] }
+redis = { workspace = true, features = ["tokio-comp", "tokio-rustls-comp", "connection-manager"] }
+rustls      = { workspace = true }
 serde       = { workspace = true }
 tokio       = { workspace = true }
 tracing     = { workspace = true }
 
-rskit-cache  = { workspace = true }
-rskit-errors = { workspace = true }
-rskit-util   = { workspace = true }
+rskit-cache    = { workspace = true }
+rskit-errors   = { workspace = true }
+rskit-security = { workspace = true }
+rskit-util     = { workspace = true }
 
 [dev-dependencies]
 serde_json = { workspace = true }

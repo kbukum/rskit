@@ -40,6 +40,7 @@ rskit-bootstrap = { workspace = true, optional = true }
 rskit-errors = { workspace = true }
 rskit-httpclient = { workspace = true, optional = true }
 rskit-resilience = { workspace = true }
+rskit-security = { workspace = true }
 rskit-stream = { workspace = true }
 rskit-util = { workspace = true }
 

@@ -12,6 +12,7 @@ use tracing::{debug, warn};
 
 use rskit_errors::{AppError, AppResult};
 
+use crate::config::DiscoveryConfig;
 use crate::instance::ServiceInstance;
 use crate::traits::{Discovery, Registry, Watcher};
 
@@ -79,22 +80,22 @@ const CONSUL_REQUEST_TIMEOUT: Duration =
     Duration::from_secs(CONSUL_BLOCKING_WAIT_SECS + CONSUL_REQUEST_TIMEOUT_GRACE_SECS);
 
 impl ConsulDiscovery {
-    /// Create a new Consul discovery client.
+    /// Create a new Consul discovery client from `config`.
     ///
-    /// `address` should be in the form `"host:port"` (e.g. `"localhost:8500"`).
-    /// An optional ACL token is sent as `X-Consul-Token` on every request.
+    /// `config.addr` is `"host:port"` and defaults to `"localhost:8500"`. Connections use HTTPS verified per `config.tls` unless `config.scheme` is `"http"`, which sends the ACL token in clear text.
+    /// A non-empty `config.token` is sent as `X-Consul-Token` on every request.
     ///
     /// # Errors
     ///
-    /// Returns an error if the underlying HTTP client cannot be constructed.
-    pub fn new(address: &str, token: Option<String>) -> AppResult<Self> {
-        let mut config = consul_http_config(address);
-        if let Some(token) = token {
-            config = config.with_header("X-Consul-Token", token);
+    /// Returns an error for an unsupported scheme, a scheme embedded in the address, TLS settings combined with `http`, or when the HTTP client cannot be constructed.
+    pub fn new(config: &DiscoveryConfig) -> AppResult<Self> {
+        let mut http = consul_http_config(config)?;
+        if !config.token.is_empty() {
+            http = http.with_header("X-Consul-Token", config.token.clone());
         }
 
         Ok(Self {
-            client: HttpClient::new(config)?,
+            client: HttpClient::new(http)?,
             watch_tasks: Arc::new(Mutex::new(TaskGroup::new())),
         })
     }
@@ -107,14 +108,45 @@ impl Drop for ConsulDiscovery {
     }
 }
 
-fn consul_http_config(address: &str) -> HttpClientConfig {
-    let base_url = format!("http://{address}");
-    let allowed_host = consul_address_host(address);
-    HttpClientConfig::new()
-        .with_base_url(base_url)
+fn consul_http_config(config: &DiscoveryConfig) -> AppResult<HttpClientConfig> {
+    let address = if config.addr.is_empty() {
+        "localhost:8500"
+    } else {
+        &config.addr
+    };
+    if address.contains("://") {
+        return Err(AppError::invalid_input(
+            "discovery.addr",
+            "set the scheme with discovery.scheme, not in the address",
+        ));
+    }
+    let scheme = match config.scheme.as_str() {
+        "" | "https" => "https",
+        "http" if !config.tls.is_enabled() => "http",
+        "http" => {
+            return Err(AppError::invalid_input(
+                "discovery.tls",
+                "TLS settings conflict with scheme \"http\"",
+            ));
+        }
+        other => {
+            return Err(AppError::invalid_input(
+                "discovery.scheme",
+                format!("unsupported scheme {other:?}"),
+            ));
+        }
+    };
+    let mut http = HttpClientConfig::new()
+        .with_base_url(format!("{scheme}://{address}"))
         .with_timeout(CONSUL_REQUEST_TIMEOUT)
         .with_follow_redirects(false)
-        .with_destination_policy(DestinationPolicy::new().with_allowed_hosts([allowed_host]))
+        .with_destination_policy(
+            DestinationPolicy::new().with_allowed_hosts([consul_address_host(address)]),
+        );
+    if scheme == "https" {
+        http = http.with_tls(config.tls.clone());
+    }
+    Ok(http)
 }
 
 fn consul_address_host(address: &str) -> String {
@@ -373,14 +405,24 @@ mod tests {
     use super::*;
     use rskit_testutil::{FakeHttpServer, FakeResponse};
 
+    fn config_for(address: &str, scheme: &str, token: &str) -> DiscoveryConfig {
+        DiscoveryConfig {
+            addr: address.to_owned(),
+            scheme: scheme.to_owned(),
+            token: token.to_owned(),
+            ..DiscoveryConfig::default()
+        }
+    }
+
     #[test]
     fn consul_http_timeout_exceeds_blocking_watch_wait() {
-        let config = consul_http_config("localhost:8500");
+        let config = consul_http_config(&DiscoveryConfig::default()).unwrap();
 
         assert!(config.timeout > CONSUL_BLOCKING_WAIT);
         assert_eq!(config.timeout, CONSUL_REQUEST_TIMEOUT);
         assert_eq!(consul_blocking_wait_query(), "30s");
         assert!(!config.follow_redirects);
+        assert_eq!(config.base_url.as_deref(), Some("https://localhost:8500"));
         assert_eq!(
             config.destination_policy.allowed_hosts,
             vec!["localhost".to_owned()]
@@ -389,7 +431,7 @@ mod tests {
 
     #[test]
     fn consul_constructor_applies_token_and_timeout() {
-        let consul = ConsulDiscovery::new("localhost:8500", Some("secret".to_owned()))
+        let consul = ConsulDiscovery::new(&config_for("localhost:8500", "https", "secret"))
             .expect("consul discovery client should build");
         let config = consul.client.config();
 
@@ -401,8 +443,43 @@ mod tests {
     }
 
     #[test]
+    fn consul_rejects_ambiguous_transport_settings() {
+        let mut conflicting = config_for("localhost:8500", "http", "");
+        conflicting.tls.ca_file = Some("ca.pem".to_owned());
+        for config in [
+            conflicting,
+            config_for("http://localhost:8500", "https", ""),
+            config_for("localhost:8500", "gopher", ""),
+        ] {
+            assert!(ConsulDiscovery::new(&config).is_err(), "{config:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn consul_connects_with_tls_by_default() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let config = config_for(&listener.local_addr().unwrap().to_string(), "https", "");
+        let consul = ConsulDiscovery::new(&config).unwrap();
+        let resolve = tokio::spawn(async move { consul.resolve("users").await });
+
+        let first_byte = tokio::time::timeout(Duration::from_secs(20), async {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut byte = [0_u8; 1];
+            tokio::io::AsyncReadExt::read_exact(&mut stream, &mut byte)
+                .await
+                .unwrap();
+            byte[0]
+        })
+        .await
+        .expect("client never connected");
+        resolve.abort();
+
+        assert_eq!(first_byte, 0x16, "expected a TLS ClientHello");
+    }
+
+    #[test]
     fn consul_allowed_host_handles_ipv6_socket_addresses() {
-        let config = consul_http_config("[::1]:8500");
+        let config = consul_http_config(&config_for("[::1]:8500", "https", "")).unwrap();
 
         assert_eq!(
             config.destination_policy.allowed_hosts,
@@ -430,7 +507,7 @@ mod tests {
         )
         .await
         .unwrap();
-        let consul = ConsulDiscovery::new(&server.address(), None).unwrap();
+        let consul = ConsulDiscovery::new(&config_for(&server.address(), "http", "")).unwrap();
 
         let instances = consul.resolve("users").await.unwrap();
 
@@ -480,7 +557,8 @@ mod tests {
         let server = FakeHttpServer::serve_once(FakeResponse::new(200))
             .await
             .unwrap();
-        let consul = ConsulDiscovery::new(&server.address(), Some("secret".to_owned())).unwrap();
+        let consul =
+            ConsulDiscovery::new(&config_for(&server.address(), "http", "secret")).unwrap();
         let mut metadata = HashMap::new();
         metadata.insert(
             "health_url".to_string(),
@@ -517,7 +595,7 @@ mod tests {
         let server = FakeHttpServer::serve_once(FakeResponse::new(503).with_body("maintenance"))
             .await
             .unwrap();
-        let consul = ConsulDiscovery::new(&server.address(), None).unwrap();
+        let consul = ConsulDiscovery::new(&config_for(&server.address(), "http", "")).unwrap();
 
         let err = consul.deregister("api-1").await.unwrap_err();
 
