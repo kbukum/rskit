@@ -24,8 +24,8 @@
 //!
 //! There is intentionally no global logger registry.
 //! Callers use `tracing` directly and scope context via spans + `#[tracing::instrument]`.
-//! `init_logging` installs a scoped default subscriber;
-//! the returned guard restores the previous subscriber on drop.
+//! The application entry point calls `init_logging` once to install the process-wide subscriber, so events from every thread and task are captured;
+//! libraries only emit events. Keep the returned guard alive so exporters flush on exit.
 
 #![warn(missing_docs)]
 
@@ -69,7 +69,7 @@ pub use module_levels::build_env_filter;
 pub use otlp::OtlpProvider;
 #[cfg(feature = "setup")]
 pub use setup::{
-    LoggingGuard, init_logging, init_logging_env, init_logging_with_masking,
+    LoggingGuard, build_dispatch, init_logging, init_logging_env, init_logging_with_masking,
     init_logging_with_options,
 };
 #[cfg(feature = "otlp")]

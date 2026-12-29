@@ -72,7 +72,7 @@ logging:
 | Function | Description |
 |----------|-------------|
 | `init_logging(cfg) -> LoggingResult<LoggingGuard>` | Basic init from `LoggingConfig` |
-| `init_logging_env()` | Init from `RUST_LOG` only (no config needed) |
+| `init_logging_env() -> LoggingResult<LoggingGuard>` | Init from `RUST_LOG` only (no config needed) |
 | `init_logging_with_masking(cfg, masking_cfg) -> LoggingResult<LoggingGuard>` | Sensitive data masking |
 | `init_logging_with_options(cfg, sampling, module_levels, masking) -> LoggingResult<LoggingGuard>` | Sampling + module overrides |
 | `init_logging_full(setup) -> LoggingResult<LoggingGuard>` | Full init with all features (requires `otlp` feature) |
@@ -298,14 +298,18 @@ let _guard = rskit_logging::init_logging_full(setup)?;
 
 When using `init_logging_full`, the subscriber layers are composed as:
 
-1. `EnvFilter` — base level + per-module overrides
-2. `SamplingLayer` (optional) — rate-based event sampling
-3. Format layer — JSON or console output
-4. `OpenTelemetryTracingBridge` (optional) — OTLP export
+The layers are composed as:
 
-### Graceful Shutdown
+1. `OpenTelemetryTracingBridge` (optional) — OTLP export
+2. `EnvFilter` — base level + per-module overrides
+3. `SamplingLayer` (optional) — rate-based event sampling
+4. Format layer — JSON or console output
 
-The `LoggingGuard` must be held for the lifetime of your service. When dropped, it restores the previous subscriber. When OTLP is enabled, the `OtlpProvider::shutdown()` method flushes pending records:
+### Process-wide install and shutdown
+
+Call `init_logging*` once from the application entry point. It installs the process-wide subscriber, so events from every thread and task are captured, and returns an error if one is already installed. Libraries only emit events. Use `build_dispatch` with `tracing::dispatcher::with_default` to scope logging in tests.
+
+Hold the `LoggingGuard` for the lifetime of your service. When OTLP is enabled, dropping it flushes pending records:
 
 ```rust
 fn main() -> rskit_logging::LoggingResult<()> {
@@ -315,7 +319,7 @@ fn main() -> rskit_logging::LoggingResult<()> {
 
     // ... application runs ...
 
-    // _guard is dropped here → subscriber restored, OTLP flushed
+    // _guard is dropped here → OTLP flushed
     Ok(())
 }
 ```
@@ -405,11 +409,12 @@ fn process_order(id: &str) {
 | Function / Type | Description |
 |----------------|-------------|
 | `init_logging(cfg) -> LoggingResult<LoggingGuard>` | Basic subscriber init |
-| `init_logging_env()` | Init from `RUST_LOG` only |
+| `init_logging_env() -> LoggingResult<LoggingGuard>` | Init from `RUST_LOG` only |
 | `init_logging_with_masking(cfg, masking) -> LoggingResult<LoggingGuard>` | Output masking |
 | `init_logging_with_options(cfg, sampling, modules, masking) -> LoggingResult<LoggingGuard>` | Sampling + module levels |
 | `init_logging_full(setup) -> LoggingResult<LoggingGuard>` | Full init with OTLP (`otlp` feature) |
-| `LoggingGuard` | Drop guard — hold for program lifetime |
+| `LoggingGuard` | Flush guard — hold for program lifetime |
+| `build_dispatch(cfg, sampling, modules, masking)` | Subscriber without installing it, for scoped use |
 | `MaskingConfig` | Masking configuration |
 | `DefaultMasker` | Built-in masker with PII/secret patterns |
 | `Masker` (trait) | Interface for custom maskers |

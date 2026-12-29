@@ -25,6 +25,7 @@ Notable changes, following [Keep a Changelog](https://keepachangelog.com/en/1.1.
 ### Fixed
 
 - **Breaking (server)**: the gRPC server serves every added service instead of only the last one, and `start` fails on bind, TLS, reflection, or duplicate-name errors instead of reporting success. TLS no longer panics when several rustls providers are compiled.
+- **Breaking (logging)**: `init_logging*` installs the process-wide subscriber instead of a thread-local default, so events from other threads and tasks are no longer lost. A second install is an error, `init_logging_env` returns a `Result`, the guard only flushes exporters, `init_logging` now applies `cfg.sampling`, and `build_dispatch` builds a subscriber for scoped use.
 - **bench**: semantic similarity rejects empty or dimension-inconsistent provider embeddings instead of scoring them as zero similarity.
 - **worker**: pool shutdown reports accepted but unstarted work as cancelled, keeping it distinct from rejected submissions and failures in running tasks.
 - **process**: a descendant that outlives the leader and keeps the output pipes open no longer fails observed runs with a delivery timeout when the lifecycle policy owns the process group. After the post-exit grace period the async, PTY and persistent runners end the group, then deliver every byte. Policies that do not own descendants, and stalled sinks, still report the timeout.

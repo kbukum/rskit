@@ -9,8 +9,8 @@ use std::collections::HashMap;
 use std::fs::OpenOptions;
 use std::sync::Arc;
 
-use tracing::Subscriber;
-use tracing::dispatcher::DefaultGuard;
+use rskit_errors::AppError;
+use tracing::{Dispatch, Subscriber};
 use tracing_subscriber::registry::LookupSpan;
 use tracing_subscriber::{EnvFilter, Layer, fmt, fmt::writer::BoxMakeWriter, layer::SubscriberExt};
 
@@ -95,32 +95,23 @@ impl<'a> LoggingSetup<'a> {
 /// Opaque guard — drop to restore the previous tracing subscriber.
 ///
 /// Keep this alive for the lifetime of your service (e.g. bind it to a variable in `main`).
-/// When OTLP export is enabled through `init_logging_full`, the guard also owns the OTLP provider
-/// and shuts it down on drop to flush pending records.
+///
+/// The subscriber stays installed for the whole process. When OTLP export is enabled through `init_logging_full`, the guard owns the OTLP provider and flushes it on drop.
+#[must_use = "dropping the guard immediately shuts down log export"]
 pub struct LoggingGuard {
-    #[allow(dead_code)]
-    guard: DefaultGuard,
     #[cfg(feature = "otlp")]
     otlp_provider: Option<crate::otlp::OtlpProvider>,
+    #[cfg(not(feature = "otlp"))]
+    _private: (),
 }
 
 impl LoggingGuard {
-    fn new(guard: DefaultGuard) -> Self {
+    const fn new() -> Self {
         Self {
-            guard,
             #[cfg(feature = "otlp")]
             otlp_provider: None,
-        }
-    }
-
-    #[cfg(feature = "otlp")]
-    fn with_otlp_provider(
-        guard: DefaultGuard,
-        otlp_provider: Option<crate::otlp::OtlpProvider>,
-    ) -> Self {
-        Self {
-            guard,
-            otlp_provider,
+            #[cfg(not(feature = "otlp"))]
+            _private: (),
         }
     }
 }
@@ -136,54 +127,46 @@ impl Drop for LoggingGuard {
     }
 }
 
-/// Initialize structured logging from a [`LoggingConfig`] with default masking.
+fn install(dispatch: &Dispatch) -> LoggingResult<()> {
+    tracing::dispatcher::set_global_default(dispatch.clone()).map_err(|error| {
+        AppError::conflict("a global tracing subscriber is already installed").with_cause(error)
+    })
+}
+
+/// Initialize structured logging from a [`LoggingConfig`] for the whole process.
 ///
 /// - `LogFormat::Json` → newline-delimited JSON (production)
 /// - `LogFormat::Console` → human-readable with colour (development)
 ///
-/// Masking is **enabled by default** — sensitive fields are redacted before reaching the output sink.
-/// Use [`init_logging_with_options`] for full control over masking, sampling, and per-module levels.
+/// Masking is configured by `cfg.masking`, which is **enabled by default**, so sensitive fields are redacted before reaching the output sink.
+/// Use [`init_logging_with_options`] for explicit control over masking, sampling, and per-module levels.
 ///
 /// The `RUST_LOG` env var takes precedence over `cfg.level` when set.
 ///
+/// Call this once from the application entry point; libraries must not install subscribers.
+///
 /// # Errors
 ///
-/// Returns an error when the configured file output cannot be opened.
+/// Returns an error when the configured file output cannot be opened, a masking pattern is invalid, or a global subscriber is already installed.
 pub fn init_logging(cfg: &LoggingConfig) -> LoggingResult<LoggingGuard> {
-    init_logging_with_default_masking(cfg)
+    init_logging_with_options(cfg, None, None, Some(&cfg.masking))
 }
 
 /// Initialize logging from `RUST_LOG` only (no config struct needed).
-pub fn init_logging_env() -> LoggingGuard {
+///
+/// # Errors
+///
+/// Returns an error when a global subscriber is already installed.
+pub fn init_logging_env() -> LoggingResult<LoggingGuard> {
     let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info"));
     let layer = fmt::layer().pretty();
-    let dispatcher = tracing_subscriber::registry()
-        .with(filter)
-        .with(layer)
-        .into();
-    LoggingGuard::new(tracing::dispatcher::set_default(&dispatcher))
-}
-
-fn init_logging_with_default_masking(cfg: &LoggingConfig) -> LoggingResult<LoggingGuard> {
-    let filter = build_filter(&cfg.level, Some(&cfg.module_levels));
-    let masker: Arc<dyn masking::Masker> = Arc::new(masking::DefaultMasker::new(&cfg.masking)?);
-    let writer = masking::MaskingMakeWriter::new(build_output_writer(&cfg.output)?, masker);
-
-    let layer = build_format_layer(
-        &cfg.format,
-        cfg.no_color,
-        cfg.with_caller,
-        cfg.timestamp,
-        writer,
-    );
-    let dispatcher = tracing_subscriber::registry()
-        .with(filter)
-        .with(layer)
-        .into();
-
-    Ok(LoggingGuard::new(tracing::dispatcher::set_default(
-        &dispatcher,
-    )))
+    install(
+        &tracing_subscriber::registry()
+            .with(filter)
+            .with(layer)
+            .into(),
+    )?;
+    Ok(LoggingGuard::new())
 }
 
 /// Initialize logging with explicit masking configuration.
@@ -192,68 +175,66 @@ fn init_logging_with_default_masking(cfg: &LoggingConfig) -> LoggingResult<Loggi
 /// all log output passes through a [`MaskingMakeWriter`](crate::masking::MaskingMakeWriter) that redacts secrets
 /// and PII before they reach the output sink. When masking is disabled,
 /// logging goes directly to the configured output.
+///
+/// # Errors
+///
+/// Same as [`init_logging_with_options`].
 pub fn init_logging_with_masking(
     cfg: &LoggingConfig,
     masking_cfg: &masking::MaskingConfig,
 ) -> LoggingResult<LoggingGuard> {
-    let m = if masking_cfg.enabled {
-        Some(masking_cfg)
-    } else {
-        None
-    };
-    init_logging_with_options(cfg, None, None, m)
+    init_logging_with_options(cfg, None, None, Some(masking_cfg))
 }
 
-/// Enhanced logging init with optional sampling, per-module levels, and masking.
+/// Process-wide logging init with optional sampling, per-module levels, and masking.
 ///
-/// This is the primary initialisation entry point.  All other `init_logging*` functions delegate here.
-///
-/// - **Sampling** — when `sampling` is `Some` and enabled,
-///   a [`SamplingLayer`](crate::sampling::SamplingLayer) is added to drop events exceeding per-level rate limits.
-/// - **Module levels** — when `module_levels` is `Some`,
-///   per-module filter directives are merged into the [`EnvFilter`].
-/// - **Masking** — when `masking_cfg` is `Some` and enabled,
-///   a [`MaskingMakeWriter`](crate::masking::MaskingMakeWriter) wraps the configured output to redact secrets.
-///   Pass `None` to disable masking entirely.
+/// See [`build_dispatch`] for how each option applies.
 ///
 /// # Errors
 ///
-/// Returns an error when a custom masking regex pattern is invalid
-/// or when the configured file output cannot be opened.
+/// Returns an error when a custom masking regex pattern is invalid, the configured file output cannot be opened, or a global subscriber is already installed.
 pub fn init_logging_with_options(
     cfg: &LoggingConfig,
     sampling_cfg: Option<&SamplingConfig>,
     module_levels: Option<&HashMap<String, String>>,
     masking_cfg: Option<&MaskingConfig>,
 ) -> LoggingResult<LoggingGuard> {
+    install(&build_dispatch(
+        cfg,
+        sampling_cfg,
+        module_levels,
+        masking_cfg,
+    )?)?;
+    Ok(LoggingGuard::new())
+}
+
+/// Build the subscriber [`init_logging_with_options`] installs, without installing it.
+///
+/// Use it to scope logging with [`tracing::dispatcher::with_default`], for example in tests.
+///
+/// - **Sampling** — when `sampling` (or else `cfg.sampling`) is enabled,
+///   a [`SamplingLayer`](crate::sampling::SamplingLayer) drops events exceeding per-level rate limits.
+/// - **Module levels** — `module_levels` (or else `cfg.module_levels`) are merged into the [`EnvFilter`].
+/// - **Masking** — when `masking_cfg` is `Some` and enabled,
+///   a [`MaskingMakeWriter`](crate::masking::MaskingMakeWriter) wraps the configured output to redact secrets.
+///   Pass `None` to disable masking entirely.
+///
+/// # Errors
+///
+/// Returns an error when a custom masking regex pattern is invalid or the configured file output cannot be opened.
+pub fn build_dispatch(
+    cfg: &LoggingConfig,
+    sampling_cfg: Option<&SamplingConfig>,
+    module_levels: Option<&HashMap<String, String>>,
+    masking_cfg: Option<&MaskingConfig>,
+) -> LoggingResult<Dispatch> {
     let filter = build_filter(&cfg.level, module_levels.or(Some(&cfg.module_levels)));
 
     let sampling_layer = sampling_cfg
         .or(Some(&cfg.sampling))
         .filter(|s| s.enabled)
         .map(sampling::SamplingLayer::new);
-    let writer = build_output_writer(&cfg.output)?;
-
-    if let Some(m) = masking_cfg.filter(|m| m.enabled) {
-        let masker: Arc<dyn masking::Masker> = Arc::new(masking::DefaultMasker::new(m)?);
-        let writer = masking::MaskingMakeWriter::new(writer, masker);
-        let layer = build_format_layer(
-            &cfg.format,
-            cfg.no_color,
-            cfg.with_caller,
-            cfg.timestamp,
-            writer,
-        );
-        let dispatcher = tracing_subscriber::registry()
-            .with(filter)
-            .with(sampling_layer)
-            .with(layer)
-            .into();
-        return Ok(LoggingGuard::new(tracing::dispatcher::set_default(
-            &dispatcher,
-        )));
-    }
-
+    let writer = build_masked_writer(&cfg.output, masking_cfg)?;
     let layer = build_format_layer(
         &cfg.format,
         cfg.no_color,
@@ -261,15 +242,27 @@ pub fn init_logging_with_options(
         cfg.timestamp,
         writer,
     );
-    let dispatcher = tracing_subscriber::registry()
+
+    Ok(tracing_subscriber::registry()
         .with(filter)
         .with(sampling_layer)
         .with(layer)
-        .into();
+        .into())
+}
 
-    Ok(LoggingGuard::new(tracing::dispatcher::set_default(
-        &dispatcher,
-    )))
+/// Wrap the configured output in masking when enabled.
+fn build_masked_writer(
+    output: &LogOutput,
+    masking_cfg: Option<&MaskingConfig>,
+) -> LoggingResult<BoxMakeWriter> {
+    let writer = build_output_writer(output)?;
+    Ok(match masking_cfg.filter(|m| m.enabled) {
+        Some(m) => {
+            let masker: Arc<dyn masking::Masker> = Arc::new(masking::DefaultMasker::new(m)?);
+            BoxMakeWriter::new(masking::MaskingMakeWriter::new(writer, masker))
+        }
+        None => writer,
+    })
 }
 
 /// Build an [`EnvFilter`] from the configured level and optional module overrides.
@@ -388,13 +381,12 @@ fn resolve_identity<'a>(config_value: Option<&'a str>, base: &'a str) -> &'a str
 /// base identity is used.
 ///
 /// The returned [`LoggingGuard`] **must** be held for the lifetime of the service.
-/// When dropped it restores the previous subscriber and (when OTLP is enabled) shuts down the provider,
-/// flushing pending logs.
+/// When dropped it shuts down the OTLP provider (when enabled), flushing pending logs.
 ///
 /// # Errors
 ///
 /// Returns an error if the OTLP provider cannot be created (e.g. invalid endpoint or transport failure),
-/// or if a custom masking regex pattern is invalid.
+/// a custom masking regex pattern is invalid, or a global subscriber is already installed.
 #[cfg(feature = "otlp")]
 pub fn init_logging_full(setup: LoggingSetup<'_>) -> LoggingResult<LoggingGuard> {
     use crate::otlp;
@@ -408,7 +400,10 @@ pub fn init_logging_full(setup: LoggingSetup<'_>) -> LoggingResult<LoggingGuard>
         .or(Some(&setup.config.sampling))
         .filter(|s| s.enabled)
         .map(sampling::SamplingLayer::new);
-    let writer = build_output_writer(&setup.config.output)?;
+    let writer = build_masked_writer(
+        &setup.config.output,
+        setup.masking.or(Some(&setup.config.masking)),
+    )?;
 
     let otlp_cfg = setup.otlp.or(Some(&setup.config.otlp));
     // Config-supplied identity overrides the base `LoggingSetup` values for the exported OTLP
@@ -424,29 +419,6 @@ pub fn init_logging_full(setup: LoggingSetup<'_>) -> LoggingResult<LoggingGuard>
         .as_ref()
         .map(|p| p.layer::<tracing_subscriber::Registry>());
 
-    let masking = setup.masking.or(Some(&setup.config.masking));
-    if let Some(m) = masking.filter(|m| m.enabled) {
-        let masker: Arc<dyn masking::Masker> = Arc::new(masking::DefaultMasker::new(m)?);
-        let writer = masking::MaskingMakeWriter::new(writer, masker);
-        let layer = build_format_layer(
-            &setup.config.format,
-            setup.config.no_color,
-            setup.config.with_caller,
-            setup.config.timestamp,
-            writer,
-        );
-        let dispatcher = tracing_subscriber::registry()
-            .with(filter)
-            .with(sampling_layer)
-            .with(layer)
-            .with(otlp_layer)
-            .into();
-        return Ok(LoggingGuard::with_otlp_provider(
-            tracing::dispatcher::set_default(&dispatcher),
-            otlp_provider,
-        ));
-    }
-
     let layer = build_format_layer(
         &setup.config.format,
         setup.config.no_color,
@@ -454,17 +426,16 @@ pub fn init_logging_full(setup: LoggingSetup<'_>) -> LoggingResult<LoggingGuard>
         setup.config.timestamp,
         writer,
     );
-    let dispatcher = tracing_subscriber::registry()
-        .with(filter)
-        .with(sampling_layer)
-        .with(layer)
-        .with(otlp_layer)
-        .into();
+    install(
+        &tracing_subscriber::registry()
+            .with(otlp_layer)
+            .with(filter)
+            .with(sampling_layer)
+            .with(layer)
+            .into(),
+    )?;
 
-    Ok(LoggingGuard::with_otlp_provider(
-        tracing::dispatcher::set_default(&dispatcher),
-        otlp_provider,
-    ))
+    Ok(LoggingGuard { otlp_provider })
 }
 
 #[cfg(test)]
@@ -478,10 +449,14 @@ mod tests {
         assert_eq!(resolve_identity(None, "base"), "base");
     }
 
+    fn scoped(cfg: &LoggingConfig) -> tracing::dispatcher::DefaultGuard {
+        let dispatch = build_dispatch(cfg, None, None, Some(&cfg.masking)).unwrap();
+        tracing::dispatcher::set_default(&dispatch)
+    }
+
     #[test]
     fn init_console_does_not_panic() {
-        let cfg = LoggingConfig::default();
-        let _guard = init_logging(&cfg).unwrap();
+        let _guard = scoped(&LoggingConfig::default());
         tracing::info!("test log");
     }
 
@@ -491,7 +466,7 @@ mod tests {
             format: LogFormat::Json,
             ..Default::default()
         };
-        let _guard = init_logging(&cfg).unwrap();
+        let _guard = scoped(&cfg);
         tracing::info!("test json log");
     }
 
@@ -506,7 +481,7 @@ mod tests {
             ..cfg
         };
         {
-            let _guard = init_logging(&cfg).unwrap();
+            let _guard = scoped(&cfg);
             tracing::info!("captured message");
         }
         std::fs::read_to_string(&path).unwrap()

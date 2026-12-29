@@ -16,16 +16,39 @@ use rskit_logging::context::{
     component_span, request_span, set_correlation_id, set_trace_id, set_user_id,
 };
 use rskit_logging::{
-    LogFormat, LogOutput, LoggingConfig, Masker, MaskingConfig, MaskingMakeWriter, SamplingConfig,
-    init_logging, init_logging_with_masking, init_logging_with_options,
+    LogFormat, LogOutput, LoggingConfig, LoggingResult, Masker, MaskingConfig, MaskingMakeWriter,
+    SamplingConfig, build_dispatch,
 };
 use std::io::Write;
 use std::sync::Arc as StdArc;
+use tracing::dispatcher::DefaultGuard;
 use tracing::subscriber::with_default;
 use tracing::{Subscriber, info_span};
 use tracing_subscriber::fmt::MakeWriter;
 use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::{EnvFilter, Layer, Registry};
+
+// Scoped stand-ins for the `init_logging*` entry points, which install once per process (see `global_install.rs`), so these tests can share a process.
+fn init_logging(cfg: &LoggingConfig) -> LoggingResult<DefaultGuard> {
+    init_logging_with_options(cfg, None, None, Some(&cfg.masking))
+}
+
+fn init_logging_with_masking(
+    cfg: &LoggingConfig,
+    masking: &MaskingConfig,
+) -> LoggingResult<DefaultGuard> {
+    init_logging_with_options(cfg, None, None, Some(masking))
+}
+
+fn init_logging_with_options(
+    cfg: &LoggingConfig,
+    sampling: Option<&SamplingConfig>,
+    module_levels: Option<&std::collections::HashMap<String, String>>,
+    masking: Option<&MaskingConfig>,
+) -> LoggingResult<DefaultGuard> {
+    let dispatch = build_dispatch(cfg, sampling, module_levels, masking)?;
+    Ok(tracing::dispatcher::set_default(&dispatch))
+}
 
 // ── Capture layer ────────────────────────────────────────────────────────────
 // A minimal `Layer` that records events and span metadata into a shared buffer
@@ -514,12 +537,6 @@ fn enabled_http_otlp_provider_builds_layer_and_shutdowns_without_records() {
         .expect("enabled config should create a provider");
     let _layer = provider.layer::<Registry>();
     provider.shutdown().unwrap();
-}
-
-#[test]
-fn init_logging_env_does_not_panic() {
-    let _guard = rskit_logging::init_logging_env();
-    tracing::info!("env-only init test");
 }
 
 #[test]
