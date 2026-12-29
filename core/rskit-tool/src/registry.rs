@@ -171,7 +171,20 @@ impl Registry {
         self.dispatch(name, ctx, input, false).await
     }
 
-    /// The single dispatch pipeline: lookup, validation, HITL, invocation. Owns its state so it can be spawned.
+    /// Run lookup, input validation and the HITL stages, returning the call ready to invoke.
+    ///
+    /// Splitting preparation from [`PreparedCall::invoke`] lets a caller bound or retry the invocation without bounding or repeating human approval.
+    pub async fn prepare(
+        &self,
+        name: &str,
+        ctx: &Context,
+        input: ToolInput,
+    ) -> AppResult<PreparedCall> {
+        let span = call_span(name, ctx);
+        PreparedCall::prepare(self.get(name), name, &self.hitl, ctx, input, true, span).await
+    }
+
+    /// The single dispatch pipeline: preparation then invocation. Owns its state so it can be spawned.
     fn dispatch(
         &self,
         name: &str,
@@ -179,33 +192,16 @@ impl Registry {
         input: ToolInput,
         validate_input: bool,
     ) -> impl Future<Output = AppResult<ToolResult>> + Send + 'static {
-        let span = tracing::info_span!(
-            "tool.call",
-            "gen_ai.operation.name" = semconv::Operation::ToolCall.as_str(),
-            "gen_ai.tool.name" = name,
-            "tool.use_id" = %ctx.tool_use_id,
-        );
-        set_span_attribute(
-            &span,
-            semconv::OPERATION_NAME,
-            semconv::Operation::ToolCall.as_str(),
-        );
-        set_span_attribute(&span, semconv::TOOL_NAME, name);
+        let span = call_span(name, ctx);
         let tool = self.get(name);
         let hitl = self.hitl.clone();
         let name = name.to_owned();
         let ctx = ctx.clone();
         async move {
-            let tool = tool.ok_or_else(|| {
-                AppError::new(ErrorCode::NotFound, format!("tool not found: {name:?}"))
-            })?;
-            if validate_input {
-                validate_tool_input(tool.as_ref(), &input)?;
-            }
-            hitl.check(tool.as_ref(), &ctx, &input).await?;
-            tool.call(&ctx, input).await
+            let call = PreparedCall::prepare(tool, &name, &hitl, &ctx, input, validate_input, span)
+                .await?;
+            call.invoke(&ctx).await
         }
-        .instrument(span)
     }
 
     /// Search for tools whose name or description contains the query (case-insensitive).
@@ -301,6 +297,69 @@ impl Registry {
     pub fn contains(&self, name: &str) -> bool {
         self.tools.read().contains_key(name)
     }
+}
+
+/// A call that passed lookup, input validation and HITL.
+pub struct PreparedCall {
+    tool: Arc<dyn Callable>,
+    input: ToolInput,
+    span: tracing::Span,
+}
+
+impl PreparedCall {
+    async fn prepare(
+        tool: Option<Arc<dyn Callable>>,
+        name: &str,
+        hitl: &Hitl,
+        ctx: &Context,
+        input: ToolInput,
+        validate_input: bool,
+        span: tracing::Span,
+    ) -> AppResult<Self> {
+        let tool = async {
+            let tool = tool.ok_or_else(|| {
+                AppError::new(ErrorCode::NotFound, format!("tool not found: {name:?}"))
+            })?;
+            if validate_input {
+                validate_tool_input(tool.as_ref(), &input)?;
+            }
+            hitl.check(tool.as_ref(), ctx, &input).await?;
+            Ok::<_, AppError>(tool)
+        }
+        .instrument(span.clone())
+        .await?;
+        Ok(Self { tool, input, span })
+    }
+
+    /// The tool's definition.
+    #[must_use]
+    pub fn definition(&self) -> &Definition {
+        self.tool.definition()
+    }
+
+    /// Invoke the tool. It may be called again to retry an idempotent tool.
+    pub async fn invoke(&self, ctx: &Context) -> AppResult<ToolResult> {
+        self.tool
+            .call(ctx, self.input.clone())
+            .instrument(self.span.clone())
+            .await
+    }
+}
+
+fn call_span(name: &str, ctx: &Context) -> tracing::Span {
+    let span = tracing::info_span!(
+        "tool.call",
+        "gen_ai.operation.name" = semconv::Operation::ToolCall.as_str(),
+        "gen_ai.tool.name" = name,
+        "tool.use_id" = %ctx.tool_use_id,
+    );
+    set_span_attribute(
+        &span,
+        semconv::OPERATION_NAME,
+        semconv::Operation::ToolCall.as_str(),
+    );
+    set_span_attribute(&span, semconv::TOOL_NAME, name);
+    span
 }
 
 /// Store a joined call's outcome and report whether it failed. Aborted calls stay unrecorded.

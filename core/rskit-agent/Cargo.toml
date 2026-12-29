@@ -40,7 +40,9 @@ rskit-tool = { workspace = true, features = ["validation"] }
 rskit-hook = { workspace = true }
 
 [dev-dependencies]
+rskit-schema = { workspace = true }
 schemars     = { workspace = true }
+tokio        = { workspace = true, features = ["test-util"] }
 
 [lints]
 workspace = true

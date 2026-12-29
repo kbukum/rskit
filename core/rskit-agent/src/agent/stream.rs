@@ -2,6 +2,7 @@ use std::pin::Pin;
 
 use async_stream::stream;
 use futures::Stream;
+use rskit_errors::AppResult;
 use rskit_hook::CancellationToken;
 use rskit_llm::types::{Message, Usage};
 
@@ -13,17 +14,19 @@ use crate::types::{AgentEvent, StopReason};
 
 impl Agent {
     /// Stream the agent loop, yielding [`AgentEvent`]s for each lifecycle point.
+    ///
+    /// A failed run ends with an `Err` item instead of [`AgentEvent::RunComplete`].
     pub fn stream(
         &self,
         messages: Vec<Message>,
-    ) -> Pin<Box<dyn Stream<Item = AgentEvent> + Send + '_>> {
+    ) -> Pin<Box<dyn Stream<Item = AppResult<AgentEvent>> + Send + '_>> {
         Box::pin(stream! {
             let mut state = RunState::new(&self.config.system_prompt, messages);
 
             if let Some(stop_reason) = stop::initial_stop(&self.config) {
-                yield AgentEvent::RunComplete {
+                yield Ok(AgentEvent::RunComplete {
                     result: state.finish(0, stop_reason),
-                };
+                });
                 return;
             }
 
@@ -31,14 +34,14 @@ impl Agent {
 
             for turn in 0..self.config.max_turns {
                 if let Some(stop_reason) = stop::wall_clock_stop(&state, &self.config) {
-                    yield AgentEvent::RunComplete {
+                    yield Ok(AgentEvent::RunComplete {
                         result: state.finish(turn, stop_reason),
-                    };
+                    });
                     return;
                 }
 
                 let usage_before = state.total_usage;
-                yield AgentEvent::TurnStart { turn };
+                yield Ok(AgentEvent::TurnStart { turn });
 
                 let outcome = match turn::run_turn(
                     self.provider.as_ref(),
@@ -52,9 +55,7 @@ impl Agent {
                     Ok(outcome) => outcome,
                     Err(error) => {
                         tracing::error!(error = %error, "agent.run.failed");
-                        yield AgentEvent::RunComplete {
-                            result: state.finish(turn, StopReason::Aborted),
-                        };
+                        yield Err(error);
                         return;
                     }
                 };
@@ -66,27 +67,27 @@ impl Agent {
                 };
 
                 if completed_turn {
-                    yield AgentEvent::TurnComplete {
+                    yield Ok(AgentEvent::TurnComplete {
                         turn,
                         message: state.last_assistant.clone(),
                         usage,
-                    };
+                    });
                 }
 
                 match outcome {
                     TurnOutcome::Continue => {}
                     TurnOutcome::Stop { turn_count, reason } => {
-                        yield AgentEvent::RunComplete {
+                        yield Ok(AgentEvent::RunComplete {
                             result: state.finish(turn_count, reason),
-                        };
+                        });
                         return;
                     }
                 }
             }
 
-            yield AgentEvent::RunComplete {
+            yield Ok(AgentEvent::RunComplete {
                 result: state.finish(self.config.max_turns, StopReason::MaxTurns),
-            };
+            });
         })
     }
 }

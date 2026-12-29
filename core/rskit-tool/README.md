@@ -4,6 +4,8 @@ Tool definitions, callable adapters, JSON Schema I/O, structured results, regist
 
 ## Middleware ownership
 
+`Registry::prepare` separates approval from invocation, so approval is not bounded by the invocation timeout. `with_annotations` marks a tool (for example a `from_fn` one) idempotent.
+
 `rskit-tool` intentionally does not expose local `with_logging`, `with_timeout`, `with_recover`, retry, metrics, validation, or result-limit middleware. Compose those concerns with their canonical owners: `tracing`/`rskit-observability`, `tower`/`rskit-resilience`, and `rskit-schema`/`rskit-validation`.
 
 ## Envelope

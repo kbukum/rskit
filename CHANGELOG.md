@@ -24,6 +24,7 @@ Notable changes, following [Keep a Changelog](https://keepachangelog.com/en/1.1.
 
 ### Fixed
 
+- **Breaking (agent)**: `Agent::stream` yields `AppResult<AgentEvent>` and ends a failed run with the error instead of an `Aborted` completion. Human approval runs once and counts against the wall-clock budget rather than the tool timeout, and only tools hinted `idempotentHint` are retried. `Registry::prepare` returns a `PreparedCall` that separates approval from invocation, and `with_annotations` sets tool hints.
 - **Breaking (tool)**: `call_batch` returns one result per call and, with `fail_fast`, aborts calls in flight instead of leaving them running detached; unfinished calls report `Cancelled`. Dropping the batch aborts its calls.
 - **Breaking (stateful)**: expiry sweeps recheck activity after in-flight writes, so a concurrent append is no longer discarded, and writes to a closed accumulator (including handles held across `Manager::close`) fail with `Conflict` instead of landing in a released store.
 - **messaging (nats, rabbitmq)**: closing a consumer no longer underflows the forwarding-task count, so `recv` reports a closed stream instead of waiting; the task-owning buffer is now the shared `rskit_messaging::DeliveryBuffer`, and `close` waits for its tasks.

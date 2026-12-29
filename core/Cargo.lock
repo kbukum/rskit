@@ -5578,6 +5578,7 @@ dependencies = [
  "rskit-observability",
  "rskit-provider",
  "rskit-resilience",
+ "rskit-schema",
  "rskit-tool",
  "schemars 1.2.3",
  "serde",
