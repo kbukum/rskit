@@ -9,9 +9,9 @@
 **A production-grade Rust toolkit for building scalable, resilient services.** Structured errors, layered config, OpenTelemetry observability, typestate lifecycle, tower-based resilience, async pipelines, worker pools, security policy, and tonic gRPC — composable building blocks built on the standard Rust async ecosystem.
 
 > **Status — pre-1.0 alpha.** APIs may still change between releases. Crates are versioned independently per crate. Breaking changes are allowed before `1.0`, documented in [`CHANGELOG.md`](CHANGELOG.md), and governed by [`docs/policy/SEMVER.md`](docs/policy/SEMVER.md). MSRV bumps are minor version changes during `0.x`.
-
+>
 > **Sibling project.** [**gokit**](https://github.com/kbukum/gokit) (Go) · rskit (Rust, this repo). Public abstractions (`AppError`, `Component`, `Provider`, `Pipeline`, lifecycle hooks) are evaluated for parity across both.
-
+>
 > **Tooling requirements.** Rust uses the pinned workspace toolchain/MSRV, and repository automation is invoked through `scripts/rskit_tool.py`, which requires Python 3.11+.
 
 Run `make setup` to install or verify the local Rust/Python tooling used by the Make targets. Use `scripts/setup.sh --system --release` when you also want it to try system/release tool setup.

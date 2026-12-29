@@ -161,7 +161,7 @@ let svc = ServiceBuilder::new()
 
 ## Config loading order
 
-```
+```text
 1. Programmatic defaults            ← lowest priority
 2. TOML file (optional)
 3. Profile .env file (required when `with_profile` is enabled)

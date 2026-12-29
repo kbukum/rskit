@@ -28,7 +28,7 @@ Parity is about **capability and behavior**, not identical names or directory la
 1. **Find the strongest existing implementation.** Locate the counterpart crate/package/module in `../gokit` and its public API, invariants, and error model, then decide which side currently has the better implementation for this scope.
 2. **Decide the mirroring level** (full / light / kit-only) and direction (propagate rskit outward, or bring rskit up to a stronger gokit) using the rules above.
 3. **Propagate to whichever kit is behind.** When a shared abstraction is stronger in one kit, flag the change the weaker kit needs (an issue/note in the sibling repo, referenced by **full URL**), or align it if that is in scope. Do not silently let the kits drift, and do not assume the change always flows out of rskit.
-4. **Track parity in gokit's tracking issues.** When a public abstraction changes, open or annotate a tracking issue in the gokit repo (https://github.com/kbukum/gokit) recording the capability, the mirroring level, and any intentional divergence. Reference it by full URL.
+4. **Track parity in gokit's tracking issues.** When a public abstraction changes, open or annotate a tracking issue in the gokit repo (<https://github.com/kbukum/gokit>) recording the capability, the mirroring level, and any intentional divergence. Reference it by full URL.
 5. **Keep every kit generic.** Each kit is a foundational, multi-purpose framework that any project can consume — never make a capability consumer-specific (gokit- or Toven-specific) to satisfy one downstream. If a downstream exposes a gap, improve the owning kit generically.
 
 ## Naming and cross-references

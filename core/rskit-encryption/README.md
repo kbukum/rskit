@@ -35,11 +35,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 ## Algorithms
 
 ### AES-256-GCM
+
 - **Default choice** for most applications
 - Hardware acceleration available on modern x86-64 and ARM CPUs
 - NIST standard
 
 ### ChaCha20-Poly1305
+
 - **Best for** systems without AES hardware acceleration
 - Modern construction from DJB
 - Used in TLS 1.3
@@ -62,7 +64,7 @@ fn seal(mounted_key: &[u8]) -> Result<String, Box<dyn std::error::Error>> {
 
 ## Ciphertext Format
 
-```
+```text
 base64(version[1] || algorithm[1] || salt[16] || nonce[12] || ciphertext)
 ```
 
