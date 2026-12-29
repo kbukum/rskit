@@ -1,0 +1,35 @@
+# Security checklist
+
+rskit is a library: callers own deployment, so these items cover what the crates and the release pipeline guarantee. Each names the check or test that proves it; rules live in [security and runtime](engineering.md#security-and-runtime). When a change touches an item, run its proof and keep it passing. An item without proof does not belong here.
+
+## Untrusted input
+
+| Item | Proof |
+|---|---|
+| Parsers of external input do not panic | Fuzz targets in [`fuzz/`](../fuzz/fuzz_targets/), run by [deep tests](workflows/deep-tests.yml); `toven run readiness` requires them |
+| Subprocesses never go through a shell | `argv_only_execution_prevents_shell_injection` (`rskit-process` integration tests) |
+| SQL identifiers are validated and values bound | `rejects_unsafe_column_identifiers`, `tenant_value_is_bound_data_not_identifier` (`rskit-database`) |
+| Root-confined paths cannot escape | `rejects_existing_paths_outside_root` (`rskit-fs` path tests) |
+| Archive extraction rejects traversal and symlinks | `extract_tar_gz_rejects_a_traversal_member` and the symlink cases (`rskit-fs` archive tests) |
+
+## Authentication, authorization, and secrets
+
+| Item | Proof |
+|---|---|
+| JWTs with `none`, a wrong secret, or expired claims are rejected | `jwt_algorithm_rejects_none_and_legacy_internal_spellings`, `jwt_wrong_secret_rejected`, `jwt_expired_token_rejected` (`rskit-auth`) |
+| Symmetric JWT signing needs explicit opt-in | `codec_rejects_symmetric_hmac_without_explicit_opt_in` (`rskit-auth`) |
+| Malformed password hashes are errors, not mismatches | `verify_reports_unsupported_hash_as_error_not_mismatch` (`rskit-auth`) |
+| Authorization denies by default and deny overrides grants | `default_deny_applies_when_nothing_matches`, `explicit_deny_overrides_role_grants` (`rskit-authz`) |
+| Ciphertext does not open with another key | `test_decrypt_with_wrong_key_fails` (`rskit-encryption`) |
+| Sensitive fields are masked in logs and HTTP debug output | `rskit-logging` masking tests; `body_accessors_and_debug_do_not_expose_body_contents` (`rskit-httpclient`) |
+
+## Code, dependencies, and releases
+
+| Item | Proof |
+|---|---|
+| No runtime `unwrap`, `expect`, or `panic!`; `unsafe` blocks carry `SAFETY:` comments | `toven run readiness` (CI Security job) |
+| No committed secrets | gitleaks on commit and over history (`make lint-repo`, CI Repository Checks) |
+| No advisories, disallowed licenses, or unknown sources | `make deny` and `toven run readiness` (CI Security job) |
+| Builds use the committed lockfiles | `make check-locked` (CI Lockfiles job) |
+| Workflows are SHA-pinned, least-privilege, and do not persist credentials | actionlint and zizmor (`make lint-repo`); `toven run readiness` |
+| Publishing uses short-lived OIDC tokens from a protected environment; SBOMs are signed | [release workflow](workflows/release.yml), [trusted publishing](../docs/RELEASING.md#trusted-publishing) |

@@ -342,7 +342,7 @@ mod tests {
             recorded_at: Timestamp::from_second(1_700_000_000).unwrap(),
         };
         let json = serde_json::to_string(&audit).unwrap();
-        // Lock the snake_case fields and RFC 3339 timestamp shared with the sibling kits.
+        // Lock the snake_case fields and RFC 3339 timestamp wire contract.
         assert_eq!(
             json,
             r#"{"transition":"submit","from":"Draft","to":"Submitted","context":true,"version":3,"recorded_at":"2023-11-14T22:13:20Z"}"#

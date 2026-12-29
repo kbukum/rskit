@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 
 /// Why the agent loop terminated.
 ///
-/// Serializes with gokit's stop-reason wire strings for cross-kit parity, while the
+/// Serializes with stable stop-reason wire strings, while the
 /// variant set and rskit's limit-error precedence (which limit wins when several apply)
 /// are resolved in the crate's `runtime::stop` module.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -55,7 +55,7 @@ mod tests {
     }
 
     #[test]
-    fn stop_reason_uses_gokit_wire_strings() {
+    fn stop_reason_uses_stable_wire_strings() {
         let cases = [
             (StopReason::EndTurn, "stop"),
             (StopReason::MaxTurns, "max_turns"),

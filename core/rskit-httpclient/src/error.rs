@@ -2,7 +2,7 @@
 //!
 //! Transport failures surface as [`rskit_errors::AppError`] so callers keep the shared error
 //! type, cause chain, and native retryable metadata. [`TransportErrorKind`] adds a stable,
-//! cross-kit classification over the three transport-level failure categories — [`Timeout`],
+//! classification over the three transport-level failure categories — [`Timeout`],
 //! [`Connection`], and [`ResponseTooLarge`] — recoverable from an error via
 //! [`TransportErrorKind::classify`].
 //!

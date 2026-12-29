@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 /// The broad media category.
 ///
 /// Serializes as a stable lowercase string (`video`/`audio`/`image`/`text`/`unknown`),
-/// never an integer, so the wire form is cross-kit compatible. Unrecognized values
+/// never an integer, so the wire form is stable. Unrecognized values
 /// decode to [`MediaType::Unknown`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]

@@ -184,7 +184,7 @@ fn apply_baseline_layers(
     cors: Option<crate::CorsPolicy>,
 ) -> AppResult<Router> {
     let security_headers = SecurityHeadersLayer::new(&security_headers.unwrap_or_default())?;
-    // A zero request timeout disables the per-request deadline, matching the cross-kit contract;
+    // A zero request timeout disables the per-request deadline;
     // applying `TimeoutLayer` with a zero duration would instead time out every request instantly.
     let router = if request_timeout.is_zero() {
         router

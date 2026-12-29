@@ -4,8 +4,7 @@
 //! so resilience, TLS, timeout, and header keys sit alongside the provider-specific fields
 //! (`api_key`, `model`, …) in one config block. The vocabulary maps onto the canonical rskit
 //! building blocks — [`rskit_httpclient::HttpClientConfig`], [`rskit_security::TlsConfig`], and
-//! [`rskit_resilience`] — rather than introducing a parallel one, and mirrors the gokit
-//! `llm.Config` transport keys for cross-kit intuition transfer.
+//! [`rskit_resilience`] — rather than introducing a parallel one.
 
 use std::collections::BTreeMap;
 use std::time::Duration;

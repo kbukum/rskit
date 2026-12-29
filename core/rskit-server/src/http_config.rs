@@ -32,7 +32,7 @@ pub struct HttpServerConfig {
 
     /// End-to-end request timeout enforced by the HTTP middleware stack (default: 30 s).
     ///
-    /// A value of `0` disables the per-request timeout, matching the cross-kit contract.
+    /// A value of `0` disables the per-request timeout.
     #[serde(
         default = "HttpServerConfig::default_timeout",
         with = "rskit_util::time::serde_duration_secs"
@@ -41,7 +41,7 @@ pub struct HttpServerConfig {
 
     /// Maximum time allowed to write a response before the connection is abandoned (default: 30 s).
     ///
-    /// Carried for cross-kit configuration compatibility. Hyper does not expose a per-write socket
+    /// Carried for configuration compatibility. Hyper does not expose a per-write socket
     /// deadline, so this value is not independently enforced by the transport; bound overall
     /// response time with `request_timeout` instead. It is retained so shared configuration
     /// documents round-trip unchanged across kits.
@@ -229,7 +229,7 @@ mod tests {
         assert_eq!(cfg.max_body_bytes, 2 * 1024 * 1024);
         assert!(cfg.enable_h2c);
 
-        // Cross-kit wire form: bare integer seconds, matching the sibling kit's config keys.
+        // Wire form: bare integer seconds.
         let cfg: HttpServerConfig =
             serde_json::from_str(r#"{"write_timeout":5,"shutdown_timeout":10}"#)
                 .expect("integer-seconds timeouts load");

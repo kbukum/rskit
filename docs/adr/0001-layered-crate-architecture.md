@@ -6,7 +6,7 @@
 
 ## Context
 
-rskit is a split Cargo workspace family with 70+ publishable crates across `core/` and `contrib/`. Without an enforced layering rule, foundation crates (e.g. `rskit-errors`) could accidentally depend on higher layers (e.g. `rskit-server`), creating cycles, slow rebuilds, and undermining the modular distribution model. The sibling repo ([`gokit`](https://github.com/kbukum/gokit)) enforces the same multi-tier layering model with a language-native linter (`depguard`).
+rskit is a split Cargo workspace family with 70+ publishable crates across `core/` and `contrib/`. Without an enforced layering rule, foundation crates (e.g. `rskit-errors`) could accidentally depend on higher layers (e.g. `rskit-server`), creating cycles, slow rebuilds, and undermining the modular distribution model.
 
 We need a stable rule that engineers can apply without case-by-case debate, enforced automatically.
 
@@ -42,7 +42,6 @@ Layering is now enforced by Toven: each `[groups.*]` entry in [`toven.toml`](../
 - Domain-free primitives shared across layers belong in `rskit-util`, which remains the L0 utility crate and must not depend on internal `rskit-*` crates.
 - Cross-layer wiring lives in `rskit-bootstrap` and `rskit-di`; foundation crates remain independently testable and reusable.
 - A small upfront cost: foundation crates duplicate single-method traits (e.g. `worker::Broadcaster`) instead of importing concrete transport types. This is a deliberate tradeoff for layering isolation.
-- Sibling parity: the same layering decision exists in [`gokit/docs/adr/0001`](https://github.com/kbukum/gokit/blob/main/docs/adr/0001-three-tier-layering.md); changes here should be evaluated for it.
 
 ## Alternatives considered
 

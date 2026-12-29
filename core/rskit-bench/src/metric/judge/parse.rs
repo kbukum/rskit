@@ -31,7 +31,7 @@ pub(crate) fn invalid_judge_reply(message: impl Into<String>) -> AppError {
 
 /// Rejects a verdict object that repeats a top-level `score` or `rationale` key.
 ///
-/// JSON binds struct fields case-insensitively and `serde_json` keeps the last value for a repeated key, so `{"score":0,"score":1}` — or a case variant like `{"score":0,"Score":1}` — would let an untrusted judge silently choose its own score. Only the top-level object is scanned and only the two verdict fields are folded; nested objects are opaque judge metadata and are left alone, matching gokit's precise scope. A body that is not a JSON object is left for [`parse_verdict`] to reject with its canonical message.
+/// JSON binds struct fields case-insensitively and `serde_json` keeps the last value for a repeated key, so `{"score":0,"score":1}` — or a case variant like `{"score":0,"Score":1}` — would let an untrusted judge silently choose its own score. Only the top-level object is scanned and only the two verdict fields are folded; nested objects are opaque judge metadata and are left alone. A body that is not a JSON object is left for [`parse_verdict`] to reject with its canonical message.
 fn reject_duplicate_verdict_keys(body: &str) -> AppResult<()> {
     struct DuplicateKeyScan;
 

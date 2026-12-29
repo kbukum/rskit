@@ -42,7 +42,7 @@ exclude = ["fuzz"]
 # `rskit-suite` (the facade smoke aggregator) measured but never gated.
 changed_line = 70.0
 enforcement = "block"
-exclude = ["rskit-suite"]
+exclude = ["doc-examples", "rskit-suite"]
 line = 90.0
 
 [ecosystems.rust.coverage.profiles.security]
@@ -180,6 +180,9 @@ on_resolved = ["sync-readme-versions"]
 exclude = true
 
 [modules."rust:core-cli".release]
+exclude = true
+
+[modules."rust:doc-examples".release]
 exclude = true
 
 [modules."rust:media-demo".release]
@@ -461,7 +464,7 @@ modules = ["rskit-suite"]
 [groups.examples]
 description = "Runnable example applications"
 ecosystem = "rust"
-modules = ["agent-demo", "core-cli", "media-demo"]
+modules = ["agent-demo", "core-cli", "doc-examples", "media-demo"]
 
 # The `command` ecosystem is Toven's generic-tool adapter: tool-specific but
 # language-agnostic gates that have no cargo home. Declaring rskit's structural

@@ -412,7 +412,7 @@ pub fn init_logging_full(setup: LoggingSetup<'_>) -> LoggingResult<LoggingGuard>
 
     let otlp_cfg = setup.otlp.or(Some(&setup.config.otlp));
     // Config-supplied identity overrides the base `LoggingSetup` values for the exported OTLP
-    // resource, so a cross-kit config that sets these keys is honored instead of being inert.
+    // resource, so a config that sets these keys is honored instead of being inert.
     let service_name = resolve_identity(setup.config.service_name.as_deref(), setup.service_name);
     let environment = resolve_identity(setup.config.environment.as_deref(), setup.environment);
     let version = resolve_identity(setup.config.version.as_deref(), setup.version);

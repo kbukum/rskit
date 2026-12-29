@@ -1,6 +1,6 @@
 //! Human-in-the-loop (HITL) evaluation for tool dispatch.
 //!
-//! Per the locked AI/ML cross-kit decision D10, every tool invocation flows through stages:
+//! Every tool invocation flows through stages:
 //! authz → sensitivity → (if `RequireApproval`) human approval → invoke.
 //! This module defines the `sensitivity` and `approval` stages.
 //! `authz` is owned by `rskit_authz::Decider` and wired at the boundary (e.g. `rskit-mcp::Server`),

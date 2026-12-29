@@ -11,7 +11,7 @@ use http::{
 };
 use rskit_errors::{AppError, AppResult};
 
-/// Default HSTS `max-age`: two years, matching the shared cross-kit policy.
+/// Default HSTS `max-age`: two years.
 ///
 /// Expressed in seconds because the larger-unit `Duration` constructors are not yet stable at
 /// the workspace MSRV.

@@ -13,8 +13,7 @@ use super::schema;
 ///
 /// The in-memory type stays a [`HashMap`] for fast keyed lookup; only the wire
 /// form is ordered. Sorting makes the emitted JSON deterministic (a plain
-/// `HashMap` serializes in arbitrary order) and matches the sibling kit's
-/// sorted-key map output, so the two kits emit an interchangeable contract.
+/// `HashMap` serializes in arbitrary order), which the result schema relies on.
 fn serialize_sorted_map<S, V>(map: &HashMap<String, V>, serializer: S) -> Result<S::Ok, S::Error>
 where
     S: serde::Serializer,

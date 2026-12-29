@@ -4,13 +4,13 @@ A tour of common rskit patterns. For per-crate details, see each crate's own `RE
 
 ## Hello, lifecycle
 
-```rust
+```rust,no_run
 use rskit_bootstrap::AppBuilder;
 use rskit_config::{AppConfig, ServiceConfig};
 use rskit_errors::AppResult;
 
-#[derive(Debug, Default, serde::Deserialize, rskit_validation::Validate)]
-#[validate(crate = "rskit_validation::validator")]
+// Also depend on `validator = { version = "0.21", features = ["derive"] }`.
+#[derive(Debug, Default, serde::Deserialize, validator::Validate)]
 struct MyConfig {
     #[serde(default)]
     service: ServiceConfig,
@@ -45,7 +45,7 @@ async fn main() -> AppResult<()> {
 
 ## Resilient HTTP call
 
-```rust
+```rust,no_run
 use rskit_errors::AppResult;
 use rskit_resilience::{CbConfig, CircuitBreaker, ConstantBackoff, RetryPolicy};
 use std::time::Duration;
@@ -75,25 +75,28 @@ async fn main() -> AppResult<()> {
 
 ## Stream pipeline
 
-```rust
+```rust,no_run
 use futures::StreamExt;
 use rskit_stream::{RskitStreamExt, from_slice};
 
 #[tokio::main]
-async fn main() {
+async fn main() -> rskit_errors::AppResult<()> {
     let results = from_slice(vec![1u32, 2, 3, 4, 5])
         .rfilter(|&n| n % 2 == 0)
         .rmap(|n| async move { Ok::<_, rskit_errors::AppError>(n * 10) })
         .collect::<Vec<_>>()
-        .await;
+        .await
+        .into_iter()
+        .collect::<Result<Vec<_>, _>>()?;
 
-    assert_eq!(results, vec![Ok(20), Ok(40)]);
+    assert_eq!(results, vec![20, 40]);
+    Ok(())
 }
 ```
 
 ## Worker pool
 
-```rust
+```rust,no_run
 use rskit_errors::AppResult;
 use rskit_worker::{Event, Handler, Pool, PoolConfig};
 use std::sync::Arc;
@@ -126,21 +129,23 @@ async fn main() -> AppResult<()> {
 
 ## Errors — typed codes + tonic interop
 
-```rust
+```rust,no_run
 use rskit_errors::{AppError, ErrorCode};
 use rskit_grpc::{app_error_to_status, error_code_to_grpc_code};
 
-fn example(err: AppError, db_error: std::io::Error, user_id: &str, tenant_id: &str) {
-    match err.code() {
-        ErrorCode::NotFound      => 404,
-        ErrorCode::Unauthorized  => 401,
-        ErrorCode::RateLimited   => 429,
-        _                        => 500,
-    };
+fn main() {
+    let cause = std::io::Error::other("connection reset");
+    let err = AppError::not_found("user", Some("user-1"))
+        .with_detail("tenant", "tenant-1")
+        .with_cause(cause);
 
-    let err = AppError::not_found("user", user_id)
-        .with_detail("tenant", tenant_id)
-        .with_cause(db_error);
+    let http_status = match err.code() {
+        ErrorCode::NotFound => 404,
+        ErrorCode::Unauthorized => 401,
+        ErrorCode::RateLimited => 429,
+        _ => 500,
+    };
+    assert_eq!(http_status, 404);
 
     let status = app_error_to_status(&err);
     assert_eq!(status.code(), error_code_to_grpc_code(ErrorCode::NotFound));
@@ -149,14 +154,24 @@ fn example(err: AppError, db_error: std::io::Error, user_id: &str, tenant_id: &s
 
 ## Resilience as Tower layers
 
-```rust
-use tower::ServiceBuilder;
-use rskit_resilience::{CircuitBreakerLayer, RetryLayer};
+```rust,no_run
+use rskit_resilience::{CbConfig, CircuitBreaker, CircuitBreakerLayer, RetryLayer, RetryPolicy};
+use tower::{ServiceBuilder, ServiceExt};
 
-let svc = ServiceBuilder::new()
-    .layer(CircuitBreakerLayer(cb))
-    .layer(RetryLayer(policy))
-    .service(my_service);
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let breaker = CircuitBreaker::new(CbConfig::new("backend"))?;
+    let service = ServiceBuilder::new()
+        .layer(CircuitBreakerLayer::new(breaker))
+        .layer(RetryLayer::new(RetryPolicy::new().with_max_attempts(3)))
+        .service(tower::service_fn(|name: String| async move {
+            Ok::<_, rskit_errors::AppError>(format!("hello {name}"))
+        }));
+
+    let greeting = service.oneshot("rskit".to_string()).await;
+    assert!(greeting.is_ok());
+    Ok(())
+}
 ```
 
 ## Config loading order
@@ -171,13 +186,12 @@ let svc = ServiceBuilder::new()
 7. Programmatic overrides           ← highest priority
 ```
 
-```rust
+```rust,no_run
 use rskit_config::{AppConfig, ConfigLoader, ServiceConfig};
-use rskit_validation::Validate;
 use serde::Deserialize;
+use validator::Validate;
 
 #[derive(Deserialize, Validate)]
-#[validate(crate = "rskit_validation::validator")]
 struct Config {
     #[serde(default)]
     service: ServiceConfig,

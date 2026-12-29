@@ -73,12 +73,6 @@ body:
       options: ["XS", "S", "M", "L", "XL"]
     validations:
       required: true
-  - type: input
-    id: siblings
-    attributes:
-      label: Cross-sibling parity
-      description: Parallel finding IDs in sibling repos, or "no parity"
-      placeholder: "gokit F-002, rskit RS-HI-04"
   - type: textarea
     id: notes
     attributes:

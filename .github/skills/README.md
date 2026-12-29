@@ -18,7 +18,6 @@ Skill names/descriptions are discovery context; bodies load on activation; refer
 | [new-crate](new-crate/SKILL.md) | Add a Rust crate in the correct layer with workspace wiring, lints, docs, and shared tests. |
 | [release](release/SKILL.md) | Prepare or publish a release through the repository's version, validation, and supply-chain gates. |
 | [review](review/SKILL.md) | Review a diff, package, or tree for architecture, correctness, security, tests, and documentation. |
-| [sibling-parity](sibling-parity/SKILL.md) | Track and align sibling-kit capabilities without forcing identical internal APIs. |
 | [validate](validate/SKILL.md) | Run the repository's build, test, lint, and documentation gates scoped to the change. |
 
 Preserve worktree/index state. Planning or review does not authorize source changes; Git mutations/publication require the corresponding authorization. Alternate command/agent entry points route here; edit procedures in the canonical skill, not duplicated copies. Keep descriptions short, requirements explicit, and links valid.

@@ -333,7 +333,7 @@ impl RetryPolicy {
             // Spread uniformly across base * (1 ± jitter): (unit*2 - 1) maps [0,1) → [-1,1).
             let offset = (unit * 2.0 - 1.0) * base_ms * self.jitter;
             // Cap the jittered delay at max_backoff so a positive offset never exceeds the
-            // documented upper bound (jitter is applied before the final cap, matching gokit).
+            // documented upper bound (jitter is applied before the final cap).
             let max_ms = self.max_backoff.as_millis() as f64;
             let jittered = (base_ms + offset).clamp(0.0, max_ms);
             Duration::from_millis(jittered as u64)

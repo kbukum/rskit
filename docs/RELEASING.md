@@ -115,7 +115,7 @@ Check every expected crate/version, including [rskit-suite on crates.io](https:/
 
 ## 8. Announce
 
-Update release-facing project references and notify affected sibling consumers using full repository URLs.
+Update release-facing project references.
 
 ## Hotfix releases
 

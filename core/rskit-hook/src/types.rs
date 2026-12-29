@@ -103,7 +103,7 @@ impl HookError {
 
 /// A non-fatal hook handler error, re-emitted as an observation to `on_error` handlers.
 ///
-/// Mirrors the aggregation contract shared with the sibling kits: whenever a handler for some
+/// Aggregation contract: whenever a handler for some
 /// event returns a non-fatal error, the registry emits an [`ErrorEvent`] carrying the failing
 /// error and the [`EventType`] that produced it to any handlers registered for
 /// [`EventType::on_error`].

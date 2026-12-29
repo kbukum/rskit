@@ -36,7 +36,7 @@ impl Threshold for f32 {
 
 /// Renders a range-validated threshold into its single canonical identity string.
 ///
-/// A cutoff has exactly one textual identity: negative zero is folded to positive zero (`-0.0` and `0.0` are the same threshold, but `f64`'s `Display` renders them as `-0` and `0`, which would split one cutoff into two metric names and let [`RunComparator`](crate::compare::RunComparator) diff an incomparable delta). Every other value uses the default `Display`, which is already the shortest round-trippable decimal, so distinct cutoffs stay distinct. This mirrors gokit's `formatThreshold` so both kits render the same identity for the same cutoff.
+/// A cutoff has exactly one textual identity: negative zero is folded to positive zero (`-0.0` and `0.0` are the same threshold, but `f64`'s `Display` renders them as `-0` and `0`, which would split one cutoff into two metric names and let [`RunComparator`](crate::compare::RunComparator) diff an incomparable delta). Every other value uses the default `Display`, which is already the shortest round-trippable decimal, so distinct cutoffs stay distinct.
 pub(crate) fn format_threshold<T: Threshold>(threshold: T) -> String {
     // `-0.0 == 0.0` is true for floats, so this folds signed zero to `+0.0`.
     let canonical = if threshold == T::zero() {

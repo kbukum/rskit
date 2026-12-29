@@ -33,7 +33,7 @@ pub struct Config {
 /// `host`/`port` is rejected as an ambiguous alias.
 #[derive(Deserialize)]
 struct RawConfig {
-    /// Combined `host:port` address (gokit-shared key).
+    /// Combined `host:port` address.
     addr: Option<String>,
     host: Option<String>,
     port: Option<u16>,
@@ -77,16 +77,15 @@ impl TryFrom<RawConfig> for Config {
     }
 }
 
-/// Serialize-only wire shape emitting the shared `addr`/`db` keys so the adapter
-/// produces the same contract the sibling Redis config consumes, rather than the
-/// internal `host`/`port`/`database` fields.
+/// Serialize-only wire shape emitting the `addr`/`db` keys of the public
+/// configuration contract, rather than the internal `host`/`port`/`database` fields.
 #[derive(Serialize)]
 struct WireConfig {
-    /// Combined `host:port` address (gokit-shared key).
+    /// Combined `host:port` address.
     addr: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     password: Option<SecretString>,
-    /// Redis database index (gokit-shared key).
+    /// Redis database index.
     db: u8,
     #[serde(with = "duration_seconds")]
     connect_timeout: Duration,
