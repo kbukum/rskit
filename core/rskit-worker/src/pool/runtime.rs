@@ -39,6 +39,8 @@ where
     overflow_policy: OverflowPolicy,
     grace_period: Duration,
     shutdown: CancellationToken,
+    /// Parent of every task's cancellation token.
+    tasks: CancellationToken,
     runner: Option<JoinHandle<()>>,
 }
 
@@ -82,6 +84,7 @@ where
             overflow_policy: config.overflow_policy,
             grace_period: config.grace_period,
             shutdown,
+            tasks: CancellationToken::new(),
             runner: Some(runner),
         }
     }
@@ -91,7 +94,7 @@ where
         let id = Uuid::new_v4();
         let (bcast_tx, bcast_rx) = broadcast::channel::<Event<O>>(self.event_buffer.max(1));
         let (result_tx, result_rx) = oneshot::channel::<AppResult<O>>();
-        let cancel = CancellationToken::new();
+        let cancel = self.tasks.child_token();
 
         let handle = TaskHandle::new(id, bcast_rx, result_rx, cancel.clone());
         let envelope = Envelope {
@@ -165,9 +168,10 @@ where
         self.queue.close();
     }
 
-    /// Cancel all in-flight tasks and shut down the runner loop.
+    /// Stop accepting work, cancel every task's token, and wait up to the grace period for running tasks.
     pub async fn shutdown(mut self) -> AppResult<()> {
         self.close();
+        self.tasks.cancel();
         if let Some(runner) = self.runner.take() {
             let mut runner = runner;
             let wait = tokio::time::timeout(self.grace_period, &mut runner).await;
@@ -201,6 +205,7 @@ where
 {
     fn drop(&mut self) {
         self.close();
+        self.tasks.cancel();
         if let Some(runner) = self.runner.take() {
             runner.abort();
         }
@@ -331,20 +336,39 @@ where
     I: Send + 'static,
     O: Send + Clone + 'static,
 {
-    let task_id = env.id;
+    let Envelope {
+        id: task_id,
+        input,
+        events_bcast,
+        result_tx,
+        cancel,
+        event_buffer,
+    } = env;
     let worker_id = format!("{pool_name}/{task_id}");
 
-    let (emit_tx, mut emit_rx) = mpsc::channel::<Event<O>>(env.event_buffer);
-    let bcast_tx = env.events_bcast.clone();
-
-    tokio::spawn(async move {
-        while let Some(ev) = emit_rx.recv().await {
-            let _ = bcast_tx.send(ev);
+    let result = if cancel.is_cancelled() {
+        Err(AppError::cancelled(format!("task in pool '{pool_name}'")))
+    } else {
+        // Events are forwarded from this task so they are all published before the outcome.
+        let (emit_tx, mut emit_rx) = mpsc::channel::<Event<O>>(event_buffer);
+        tracing::debug!(pool = %pool_name, task_id = %task_id, "task started");
+        let handling = handler.handle(input, emit_tx, cancel);
+        tokio::pin!(handling);
+        let result = loop {
+            tokio::select! {
+                biased;
+                Some(event) = emit_rx.recv() => {
+                    let _ = events_bcast.send(event);
+                }
+                result = &mut handling => break result,
+            }
+        };
+        emit_rx.close();
+        while let Some(event) = emit_rx.recv().await {
+            let _ = events_bcast.send(event);
         }
-    });
-
-    tracing::debug!(pool = %pool_name, task_id = %task_id, "task started");
-    let result = handler.handle(env.input, emit_tx, env.cancel).await;
+        result
+    };
 
     match &result {
         Ok(_) => tracing::debug!(pool = %pool_name, task_id = %task_id, "task succeeded"),
@@ -355,8 +379,8 @@ where
         Ok(v) => Event::result(task_id, &worker_id, v.clone()),
         Err(e) => Event::error(task_id, &worker_id, e.to_string()),
     };
-    let _ = env.events_bcast.send(final_event);
-    let _ = env.result_tx.send(result);
+    let _ = events_bcast.send(final_event);
+    let _ = result_tx.send(result);
 }
 
 #[cfg(test)]

@@ -203,6 +203,80 @@ async fn reject_overflow_policy_rejects_new_submission() {
     release.notify_waiters();
 }
 
+/// Waits for cancellation, then reports it.
+struct UntilCancelled {
+    started: Arc<tokio::sync::Notify>,
+}
+
+#[async_trait::async_trait]
+impl Handler<i32, i32> for UntilCancelled {
+    async fn handle(
+        &self,
+        task: i32,
+        _emit: mpsc::Sender<Event<i32>>,
+        cancel: CancellationToken,
+    ) -> AppResult<i32> {
+        self.started.notify_one();
+        cancel.cancelled().await;
+        Ok(-task)
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn shutdown_cancels_running_tasks() {
+    let started = Arc::new(tokio::sync::Notify::new());
+    let pool = Pool::new(
+        Arc::new(UntilCancelled {
+            started: Arc::clone(&started),
+        }),
+        PoolConfig::new("cancel-pool").with_size(1),
+    );
+    let handle = pool.submit(3).await.unwrap();
+    started.notified().await;
+
+    pool.shutdown().await.unwrap();
+
+    assert_eq!(handle.result().await.unwrap(), -3);
+}
+
+#[tokio::test]
+async fn cancelled_queued_task_never_runs() {
+    let started = Arc::new(tokio::sync::Notify::new());
+    let release = Arc::new(tokio::sync::Notify::new());
+    let pool = Pool::new(
+        Arc::new(BlockingHandler {
+            started: started.clone(),
+            release: release.clone(),
+        }),
+        PoolConfig::new("queued-cancel-pool").with_size(1),
+    );
+    let first = pool.submit(1).await.unwrap();
+    started.notified().await;
+    let second = pool.submit(2).await.unwrap();
+
+    second.cancel();
+    release.notify_waiters();
+    assert_eq!(first.result().await.unwrap(), 1);
+
+    let error = tokio::time::timeout(std::time::Duration::from_secs(5), second.result())
+        .await
+        .expect("a cancelled queued task must not block on the handler")
+        .unwrap_err();
+    assert_eq!(error.code(), ErrorCode::Cancelled);
+}
+
+#[tokio::test]
+async fn emitted_events_precede_the_final_event() {
+    let pool = Pool::new(Arc::new(ProgressHandler), PoolConfig::new("ordered-pool"));
+    let handle = pool.submit(5).await.unwrap();
+    let mut events = handle.events();
+
+    handle.result().await.unwrap();
+
+    assert_eq!(events.try_recv().unwrap().kind, crate::EventKind::Progress);
+    assert_eq!(events.try_recv().unwrap().kind, crate::EventKind::Result);
+}
+
 #[tokio::test]
 async fn drop_oldest_overflow_policy_drops_queued_task() {
     let started = Arc::new(tokio::sync::Notify::new());

@@ -42,7 +42,7 @@ assert_eq!(handle.result().await?, "HELLO");
 
 ## Shutdown
 
-Closing the pool rejects new submissions with `ServiceUnavailable` and completes accepted tasks that have not started with `Cancelled`. Running tasks keep their own cancellation tokens and return their original results or errors.
+Closing the pool rejects new submissions with `ServiceUnavailable` and completes accepted tasks that have not started with `Cancelled`. Running tasks keep their own cancellation tokens and return their original results or errors. `shutdown` also cancels every task's token and waits up to the grace period. A task cancelled before it starts completes with `Cancelled` without running, and events a task emits are published before its final result.
 
 ## See Also
 
