@@ -1,6 +1,5 @@
 use super::*;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::convert::Infallible;
 use std::time::Duration;
 
 use rskit_errors::ErrorCode;
@@ -8,8 +7,6 @@ use rskit_messaging::{
     BrokerConfigExt, DeliveryGuarantee, Event, EventConsumer, EventProducer, Message,
     MessageConsumer, MessageProducer, MessagingFactory, MessagingRegistry,
 };
-use rskit_stream::SpawnedTask;
-use tokio::sync::mpsc;
 
 #[test]
 fn register_adds_nats_factories_without_connecting() {
@@ -227,87 +224,6 @@ async fn consumer_empty_subscribe_and_close_do_not_connect() {
 
     MessageConsumer::subscribe(&consumer, &[]).await.unwrap();
     consumer.close().await.unwrap();
-
-    assert!(!consumer.subscribed.load(Ordering::SeqCst));
-}
-
-#[tokio::test]
-async fn shutdown_consumer_tasks_requests_cancellation() {
-    let (sender, receiver) = tokio::sync::oneshot::channel();
-    let task = SpawnedTask::spawn(move |cancel| async move {
-        cancel.cancelled().await;
-        let _ = sender.send(());
-    });
-
-    shutdown_consumer_tasks(vec![task]);
-
-    tokio::time::timeout(Duration::from_secs(1), receiver)
-        .await
-        .unwrap()
-        .unwrap();
-}
-
-#[tokio::test]
-async fn shutdown_consumer_tasks_aborts_tasks_that_ignore_cancellation() {
-    let task = SpawnedTask::spawn(|_cancel| async move {
-        futures_util::future::pending::<()>().await;
-    });
-
-    shutdown_consumer_tasks(vec![task]);
-
-    tokio::time::sleep(Duration::from_millis(150)).await;
-}
-
-#[test]
-fn shutdown_consumer_tasks_aborts_without_runtime_handle() {
-    let runtime = tokio::runtime::Builder::new_current_thread()
-        .enable_time()
-        .build()
-        .unwrap();
-    let task = {
-        let _guard = runtime.enter();
-        SpawnedTask::spawn(|_cancel| async move {
-            futures_util::future::pending::<()>().await;
-        })
-    };
-    drop(runtime);
-
-    shutdown_consumer_tasks(vec![task]);
-}
-
-#[tokio::test]
-async fn forwarding_task_stops_when_cancelled_while_send_is_backpressured() {
-    let (sender, mut receiver) = mpsc::channel(1);
-    sender
-        .send(Message::new("filled", b"first".to_vec()))
-        .await
-        .unwrap();
-    let active_tasks = Arc::new(AtomicUsize::new(0));
-    let task_finished = Arc::new(tokio::sync::Notify::new());
-    let deliveries = futures_util::stream::iter([Message::new("blocked", b"second".to_vec())]);
-
-    let task = spawn_forwarding_task(
-        "events".to_string(),
-        deliveries,
-        sender,
-        active_tasks.clone(),
-        task_finished.clone(),
-    );
-
-    // Wait until the spawned task has started (it increments the counter before blocking on the backpressured send) without a wall-clock sleep.
-    while active_tasks.load(Ordering::SeqCst) == 0 {
-        tokio::task::yield_now().await;
-    }
-    assert_eq!(active_tasks.load(Ordering::SeqCst), 1);
-
-    shutdown_consumer_tasks(vec![task]);
-
-    tokio::time::timeout(Duration::from_secs(1), task_finished.notified())
-        .await
-        .unwrap();
-    assert_eq!(active_tasks.load(Ordering::SeqCst), 0);
-    assert_eq!(receiver.recv().await.unwrap().topic, "filled");
-    assert!(receiver.try_recv().is_err());
 }
 
 #[test]
@@ -333,16 +249,6 @@ fn nats_subject_prefix_validates_combined_subject() {
     assert!(config.validate().is_err());
 }
 
-#[tokio::test]
-async fn recv_returns_when_subscribed_tasks_have_closed() {
-    let consumer = NatsConsumer::new(Config::default()).unwrap();
-    consumer.subscribed.store(true, Ordering::SeqCst);
-
-    let result = consumer.recv(std::time::Duration::from_secs(1)).await;
-
-    assert!(result.is_err());
-}
-
 #[test]
 fn nats_factory_creates_lazy_producer_and_consumer() {
     let factory = NatsFactory {
@@ -364,11 +270,13 @@ async fn event_wrappers_validate_and_decode_through_message_paths() {
 
     let consumer = NatsConsumer::new(Config::default()).unwrap();
     EventConsumer::subscribe(&consumer, &[]).await.unwrap();
-    consumer
-        .sender
-        .send(Message::new("events", b"not-json".to_vec()))
-        .await
-        .unwrap();
+    consumer.buffer.forward(
+        "events",
+        futures_util::stream::iter([Ok::<_, Infallible>(Message::new(
+            "events",
+            b"not-json".to_vec(),
+        ))]),
+    );
 
     let err = consumer
         .recv_event(Duration::from_secs(1))
@@ -437,6 +345,22 @@ fn nats_error_helpers_preserve_external_service_context() {
         assert_eq!(error.code(), ErrorCode::ExternalService);
         assert!(error.to_string().contains(message));
     }
+}
+
+#[tokio::test]
+async fn closing_a_consumer_reports_a_closed_stream_instead_of_waiting() {
+    let consumer = NatsConsumer::new(Config::default()).unwrap();
+    consumer.buffer.forward(
+        "events",
+        futures_util::stream::pending::<Result<Message<Vec<u8>>, Infallible>>(),
+    );
+
+    MessageConsumer::close(&consumer).await.unwrap();
+
+    let error = MessageConsumer::recv(&consumer, Duration::from_millis(100))
+        .await
+        .unwrap_err();
+    assert_eq!(error.code(), ErrorCode::ExternalService, "{error}");
 }
 
 #[test]

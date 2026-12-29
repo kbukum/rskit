@@ -22,7 +22,7 @@ pub(crate) use config::subject_for;
 #[cfg(test)]
 pub(crate) use connection::connect_options;
 #[cfg(test)]
-pub(crate) use consumer::{NatsConsumer, shutdown_consumer_tasks, spawn_forwarding_task};
+pub(crate) use consumer::NatsConsumer;
 #[cfg(test)]
 pub(crate) use error::{
     nats_close_flush_error, nats_connect_error, nats_flush_error, nats_publish_error,

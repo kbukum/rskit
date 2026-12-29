@@ -24,6 +24,7 @@ Notable changes, following [Keep a Changelog](https://keepachangelog.com/en/1.1.
 
 ### Fixed
 
+- **messaging (nats, rabbitmq)**: closing a consumer no longer underflows the forwarding-task count, so `recv` reports a closed stream instead of waiting; the task-owning buffer is now the shared `rskit_messaging::DeliveryBuffer`, and `close` waits for its tasks.
 - **messaging (kafka, nats, rabbitmq)**: message headers are now published and received instead of being dropped, so `message-id` deduplication works across brokers.
 - **Breaking (messaging)**: `BatchProducer` keeps a batch that fails to send and retries it in order instead of losing it, rejects sends after `close`, returns the flush error from `send` only while a full buffer cannot be flushed, and flushes on drop. A failed `close` keeps the messages and can be retried.
 - **messaging**: deduplication remembers a `message-id` only after it is handled successfully, so a failed or cancelled message is processed again on redelivery, and a concurrent duplicate waits for the outcome instead of being acknowledged early.

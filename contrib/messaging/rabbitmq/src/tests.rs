@@ -4,7 +4,6 @@ use rskit_messaging::{CommitStrategy, DeliveryGuarantee};
 
 use super::*;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use rskit_errors::{AppError, ErrorCode};
@@ -12,8 +11,6 @@ use rskit_messaging::{
     BrokerConfigExt, Event, EventConsumer, EventProducer, Message, MessageConsumer,
     MessageProducer, MessagingFactory, MessagingRegistry,
 };
-use rskit_stream::SpawnedTask;
-use tokio::sync::mpsc;
 
 #[test]
 fn register_adds_rabbitmq_factories_without_connecting() {
@@ -304,58 +301,6 @@ async fn consumer_empty_subscribe_and_close_do_not_connect() {
 
     MessageConsumer::subscribe(&consumer, &[]).await.unwrap();
     consumer.close().await.unwrap();
-
-    assert!(!consumer.subscribed.load(Ordering::SeqCst));
-}
-
-#[tokio::test]
-async fn shutdown_consumer_tasks_requests_cancellation() {
-    let (sender, receiver) = tokio::sync::oneshot::channel();
-    let task = SpawnedTask::spawn(move |cancel| async move {
-        cancel.cancelled().await;
-        let _ = sender.send(());
-    });
-
-    shutdown_consumer_tasks(vec![task]);
-
-    tokio::time::timeout(Duration::from_secs(1), receiver)
-        .await
-        .unwrap()
-        .unwrap();
-}
-
-#[tokio::test]
-async fn shutdown_consumer_tasks_handles_empty_and_already_finished_tasks() {
-    shutdown_consumer_tasks(Vec::new());
-
-    let task = SpawnedTask::spawn(|_cancel| async {});
-    tokio::task::yield_now().await;
-
-    shutdown_consumer_tasks(vec![task]);
-}
-
-#[tokio::test(start_paused = true)]
-async fn shutdown_consumer_tasks_aborts_tasks_that_ignore_cancellation() {
-    let task = SpawnedTask::spawn(|_cancel| futures_util::future::pending::<()>());
-
-    shutdown_consumer_tasks(vec![task]);
-    tokio::time::advance(Duration::from_millis(101)).await;
-    tokio::task::yield_now().await;
-}
-
-#[test]
-fn shutdown_consumer_tasks_aborts_without_runtime_handle() {
-    let runtime = tokio::runtime::Builder::new_current_thread()
-        .enable_time()
-        .build()
-        .unwrap();
-    let task = {
-        let _guard = runtime.enter();
-        SpawnedTask::spawn(|_cancel| futures_util::future::pending::<()>())
-    };
-    drop(runtime);
-
-    shutdown_consumer_tasks(vec![task]);
 }
 
 fn lapin_io_error() -> lapin::Error {
@@ -398,106 +343,6 @@ fn rabbitmq_error_mappers_preserve_operation_context() {
     }
 }
 
-#[tokio::test]
-async fn forwarding_task_delivers_messages_and_notifies_when_stream_ends() {
-    let (sender, mut receiver) = mpsc::channel(2);
-    let active_tasks = Arc::new(AtomicUsize::new(0));
-    let task_finished = Arc::new(tokio::sync::Notify::new());
-    let stream = futures_util::stream::iter(vec![Ok::<_, std::io::Error>(Message::new(
-        "events",
-        b"payload".to_vec(),
-    ))]);
-
-    let task = spawn_forwarding_task(
-        "events".to_string(),
-        stream,
-        sender,
-        active_tasks.clone(),
-        task_finished.clone(),
-    );
-
-    let message = receiver.recv().await.unwrap();
-    assert_eq!(message.topic, "events");
-    assert_eq!(message.payload, b"payload");
-    task.join().await;
-    assert_eq!(active_tasks.load(Ordering::SeqCst), 0);
-}
-
-#[tokio::test]
-async fn forwarding_task_stops_on_stream_error_receiver_close_and_cancellation() {
-    let (sender, receiver) = mpsc::channel(1);
-    drop(receiver);
-    let active_tasks = Arc::new(AtomicUsize::new(0));
-    let task_finished = Arc::new(tokio::sync::Notify::new());
-    let stream = futures_util::stream::iter(vec![Ok::<_, std::io::Error>(Message::new(
-        "events",
-        b"payload".to_vec(),
-    ))]);
-    let task = spawn_forwarding_task(
-        "events".to_string(),
-        stream,
-        sender,
-        active_tasks.clone(),
-        task_finished.clone(),
-    );
-    task.join().await;
-
-    let (sender, _receiver) = mpsc::channel(1);
-    let stream = futures_util::stream::iter(vec![Err::<Message<Vec<u8>>, _>(
-        std::io::Error::other("stream failed"),
-    )]);
-    let task = spawn_forwarding_task(
-        "events".to_string(),
-        stream,
-        sender,
-        active_tasks.clone(),
-        task_finished.clone(),
-    );
-    task.join().await;
-
-    let (sender, _receiver) = mpsc::channel(1);
-    let stream = futures_util::stream::pending::<Result<Message<Vec<u8>>, std::io::Error>>();
-    let task = spawn_forwarding_task(
-        "events".to_string(),
-        stream,
-        sender,
-        active_tasks,
-        task_finished.clone(),
-    );
-    task.cancel();
-    task.join().await;
-}
-
-#[tokio::test]
-async fn forwarding_task_stops_when_cancelled_while_send_is_backpressured() {
-    let (sender, mut receiver) = mpsc::channel(1);
-    sender
-        .send(Message::new("filled", b"first".to_vec()))
-        .await
-        .unwrap();
-    let active_tasks = Arc::new(AtomicUsize::new(0));
-    let task_finished = Arc::new(tokio::sync::Notify::new());
-    let stream = futures_util::stream::iter(vec![Ok::<_, std::io::Error>(Message::new(
-        "events",
-        b"payload".to_vec(),
-    ))]);
-    let task = spawn_forwarding_task(
-        "events".to_string(),
-        stream,
-        sender,
-        active_tasks.clone(),
-        task_finished,
-    );
-
-    tokio::task::yield_now().await;
-    task.cancel();
-    task.join().await;
-
-    assert_eq!(active_tasks.load(Ordering::SeqCst), 0);
-    assert_eq!(receiver.recv().await.unwrap().topic, "filled");
-    assert!(receiver.try_recv().is_err());
-}
-
 #[test]
 fn rabbitmq_queue_prefix_validates_combined_queue() {
     let config = Config {
@@ -522,13 +367,17 @@ fn rabbitmq_queue_prefix_validates_combined_queue() {
 }
 
 #[tokio::test]
-async fn recv_returns_when_subscribed_tasks_have_closed() {
+async fn closing_a_consumer_reports_a_closed_stream_instead_of_waiting() {
     let consumer = RabbitMqConsumer::new(Config::default()).unwrap();
-    consumer.subscribed.store(true, Ordering::SeqCst);
+    consumer.buffer.forward(
+        "events",
+        futures_util::stream::pending::<Result<Message<Vec<u8>>, io::Error>>(),
+    );
 
-    let result = consumer.recv(std::time::Duration::from_secs(1)).await;
+    MessageConsumer::close(&consumer).await.unwrap();
 
-    assert!(result.is_err());
+    let error = consumer.recv(Duration::from_millis(100)).await.unwrap_err();
+    assert_eq!(error.code(), ErrorCode::ExternalService, "{error}");
 }
 
 #[tokio::test(start_paused = true)]
@@ -593,11 +442,13 @@ async fn event_wrappers_validate_and_decode_through_message_paths() {
 
     let consumer = RabbitMqConsumer::new(Config::default()).unwrap();
     EventConsumer::subscribe(&consumer, &[]).await.unwrap();
-    consumer
-        .sender
-        .send(Message::new("events", b"not-json".to_vec()))
-        .await
-        .unwrap();
+    consumer.buffer.forward(
+        "events",
+        futures_util::stream::iter([Ok::<_, io::Error>(Message::new(
+            "events",
+            b"not-json".to_vec(),
+        ))]),
+    );
 
     let err = consumer
         .recv_event(Duration::from_secs(1))

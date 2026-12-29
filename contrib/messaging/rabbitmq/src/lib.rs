@@ -20,7 +20,7 @@ pub use register::register;
 #[cfg(test)]
 pub(crate) use config::{queue_for, validate_name};
 #[cfg(test)]
-pub(crate) use consumer::{RabbitMqConsumer, shutdown_consumer_tasks, spawn_forwarding_task};
+pub(crate) use consumer::RabbitMqConsumer;
 #[cfg(test)]
 pub(crate) use error::{
     channel_close_failed, channel_failed, connect_failed, connect_timed_out,
