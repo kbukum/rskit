@@ -309,6 +309,56 @@ async fn stop_cancels_the_shutdown_token() {
     assert!(token.is_cancelled());
 }
 
+struct PendingStartComponent {
+    shutdown: parking_lot::Mutex<Option<tokio_util::sync::CancellationToken>>,
+    stops: Arc<AtomicUsize>,
+}
+
+#[async_trait]
+impl Component for PendingStartComponent {
+    fn name(&self) -> &str {
+        "pending"
+    }
+
+    async fn start(&self) -> AppResult<()> {
+        if let Some(token) = self.shutdown.lock().take() {
+            token.cancel();
+        }
+        std::future::pending().await
+    }
+
+    async fn stop(&self) -> AppResult<()> {
+        self.stops.fetch_add(1, Ordering::SeqCst);
+        Ok(())
+    }
+
+    fn health(&self) -> Health {
+        Health::healthy(self.name())
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn shutdown_during_component_startup_rolls_back() {
+    let stops = Arc::new(AtomicUsize::new(0));
+    let component = Arc::new(PendingStartComponent {
+        shutdown: parking_lot::Mutex::new(None),
+        stops: Arc::clone(&stops),
+    });
+    let app = AppBuilder::new(TestConfig::default())
+        .with_component(Arc::clone(&component) as Arc<dyn Component>)
+        .build()
+        .unwrap();
+    *component.shutdown.lock() = Some(app.shutdown_token());
+
+    let error = match app.start().await {
+        Ok(_) => panic!("startup must be cancelled"),
+        Err(error) => error,
+    };
+
+    assert_eq!(error.code(), ErrorCode::Cancelled);
+    assert_eq!(stops.load(Ordering::SeqCst), 1);
+}
+
 #[test]
 fn lifecycle_event_metadata_is_stable() {
     assert_eq!(

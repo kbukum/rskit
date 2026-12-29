@@ -54,7 +54,7 @@ pub trait Component: Send + Sync {
 
     /// Start the component.
     ///
-    /// Implementations must be cancel-safe: if the future is dropped because a registry timeout expires,
+    /// Implementations must be cancel-safe: if the future is dropped because a registry timeout expires or startup is cancelled,
     /// a subsequent [`Component::stop`] call must be able to clean up any partially initialized resources.
     async fn start(&self) -> AppResult<()>;
 
