@@ -19,7 +19,7 @@ pub use source::{FileSource, ResolvedPath};
 pub use store::{
     DEFAULT_CONTENT_TYPE, FileStore, LocalStore, LocalStoreConfig, ProgressCallback, StorageConfig,
     StorageFactory, StorageRegistry, StoredFile, UploadOptions, UploadProgress,
-    content_type_or_default, prefixed_key, register_local,
+    content_type_or_default, prefixed_key, register_local, unprefixed_key,
 };
 pub use temp::{TempDir, TempFile};
 pub use transfer::{copy_file, transfer};

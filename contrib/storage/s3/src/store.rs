@@ -7,11 +7,12 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
 
+use aws_sdk_s3::error::{DisplayErrorContext, SdkError};
 use rskit_errors::{AppError, AppResult, ErrorCode};
 use rskit_storage::FileSource;
 use rskit_storage::store::{
     FileStore, StorageConfig, StorageFactory, StorageRegistry, StoredFile, UploadOptions,
-    content_type_or_default, prefixed_key,
+    content_type_or_default, prefixed_key, unprefixed_key,
 };
 use rskit_util::env;
 use serde::{Deserialize, Serialize};
@@ -166,9 +167,7 @@ impl FileStore for S3Store {
             req = req.metadata(k, v);
         }
 
-        req.send()
-            .await
-            .map_err(|e| AppError::new(ErrorCode::Internal, format!("S3 upload failed: {e}")))?;
+        req.send().await.map_err(|e| s3_error("upload", e))?;
 
         let content_type = options.content_type().map(str::to_owned);
         Ok(uploaded_file(
@@ -188,7 +187,7 @@ impl FileStore for S3Store {
             .key(&full_key)
             .send()
             .await
-            .map_err(|e| AppError::new(ErrorCode::NotFound, format!("S3 download failed: {e}")))?;
+            .map_err(|e| s3_error("download", e))?;
 
         let data =
             resp.body.collect().await.map_err(|e| {
@@ -207,7 +206,7 @@ impl FileStore for S3Store {
             .key(&full_key)
             .send()
             .await
-            .map_err(|e| AppError::new(ErrorCode::Internal, format!("S3 delete failed: {e}")))?;
+            .map_err(|e| s3_error("delete", e))?;
         Ok(())
     }
 
@@ -223,10 +222,7 @@ impl FileStore for S3Store {
         {
             Ok(_) => Ok(true),
             Err(err) if head_object_is_missing(&err) => Ok(false),
-            Err(err) => Err(AppError::new(
-                ErrorCode::Internal,
-                format!("S3 exists failed: {err}"),
-            )),
+            Err(err) => Err(s3_error("exists", err)),
         }
     }
 
@@ -239,7 +235,7 @@ impl FileStore for S3Store {
             .key(&full_key)
             .send()
             .await
-            .map_err(|e| AppError::new(ErrorCode::NotFound, format!("S3 head failed: {e}")))?;
+            .map_err(|e| s3_error("head", e))?;
 
         Ok(stored_file_from_head(key, &resp))
     }
@@ -247,26 +243,34 @@ impl FileStore for S3Store {
     async fn list(&self, prefix: &str, limit: Option<usize>) -> AppResult<Vec<StoredFile>> {
         let full_prefix = self.full_key(prefix);
         let client = self.client().await?;
-        let mut req = client
-            .list_objects_v2()
-            .bucket(&self.config.bucket)
-            .prefix(&full_prefix);
+        let mut items = Vec::new();
+        let mut token = None;
+        loop {
+            let remaining = limit.map(|limit| limit.saturating_sub(items.len()));
+            if remaining == Some(0) {
+                break;
+            }
+            let resp = client
+                .list_objects_v2()
+                .bucket(&self.config.bucket)
+                .prefix(&full_prefix)
+                .set_max_keys(remaining.map(|n| i32::try_from(n).unwrap_or(i32::MAX)))
+                .set_continuation_token(token)
+                .send()
+                .await
+                .map_err(|e| s3_error("list", e))?;
 
-        if let Some(max) = limit {
-            req = req.max_keys(max as i32);
+            items.extend(
+                resp.contents()
+                    .iter()
+                    .map(|obj| stored_file_from_object(self.config.prefix.as_deref(), obj)),
+            );
+            token = resp.next_continuation_token().map(str::to_owned);
+            if token.is_none() {
+                break;
+            }
         }
-
-        let resp = req
-            .send()
-            .await
-            .map_err(|e| AppError::new(ErrorCode::Internal, format!("S3 list failed: {e}")))?;
-
-        let items = resp
-            .contents()
-            .iter()
-            .map(stored_file_from_object)
-            .collect();
-
+        items.truncate(limit.unwrap_or(usize::MAX));
         Ok(items)
     }
 
@@ -310,7 +314,7 @@ impl FileStore for S3Store {
             .key(&full_to)
             .send()
             .await
-            .map_err(|e| AppError::new(ErrorCode::Internal, format!("S3 copy failed: {e}")))?;
+            .map_err(|e| s3_error("copy", e))?;
 
         self.head(to_key).await
     }
@@ -361,9 +365,29 @@ fn stored_file_from_head(
     )
 }
 
-fn stored_file_from_object(obj: &aws_sdk_s3::types::Object) -> StoredFile {
+/// Classify a failed request by its HTTP status, so only a `404` reads as a missing object.
+fn s3_error<E>(op: &str, error: SdkError<E>) -> AppError
+where
+    E: std::error::Error + Send + Sync + 'static,
+{
+    let message = format!("S3 {op} failed: {}", DisplayErrorContext(&error));
+    let classified = match error.raw_response() {
+        Some(response) => AppError::from_http_status(response.status().as_u16(), message),
+        None => {
+            let code = match &error {
+                SdkError::TimeoutError(_) => ErrorCode::Timeout,
+                SdkError::DispatchFailure(_) => ErrorCode::ConnectionFailed,
+                _ => ErrorCode::Internal,
+            };
+            AppError::new(code, message)
+        }
+    };
+    classified.with_cause(error)
+}
+
+fn stored_file_from_object(prefix: Option<&str>, obj: &aws_sdk_s3::types::Object) -> StoredFile {
     StoredFile::new(
-        obj.key().unwrap_or(""),
+        unprefixed_key(prefix, obj.key().unwrap_or("")),
         obj.size().unwrap_or(0) as u64,
         None,
     )
@@ -725,12 +749,12 @@ mod tests {
             .key("uploads/a.txt")
             .size(12)
             .build();
-        let from_object = stored_file_from_object(&object);
-        assert_eq!(from_object.key, "uploads/a.txt");
+        let from_object = stored_file_from_object(Some("uploads"), &object);
+        assert_eq!(from_object.key, "a.txt");
         assert_eq!(from_object.size, 12);
 
         let empty_object = aws_sdk_s3::types::Object::builder().build();
-        let from_empty_object = stored_file_from_object(&empty_object);
+        let from_empty_object = stored_file_from_object(None, &empty_object);
         assert_eq!(from_empty_object.key, "");
         assert_eq!(from_empty_object.size, 0);
     }
@@ -762,6 +786,8 @@ mod tests {
         let conf = client_config_builder(&config)
             .unwrap()
             .http_client(http.clone())
+            // Each replayed event answers one call, so keep the SDK from retrying.
+            .retry_config(aws_sdk_s3::config::retry::RetryConfig::disabled())
             .build();
         (
             S3Store {
@@ -888,13 +914,13 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn delete_maps_remote_failure_to_internal_error() {
+    async fn delete_reports_access_denied_as_forbidden() {
         let (store, _http) =
             wire_store(wire_config(None), vec![error_response(403, "AccessDenied")]);
 
         let err = store.delete("file.txt").await.unwrap_err();
 
-        assert_eq!(err.code(), ErrorCode::Internal);
+        assert_eq!(err.code(), ErrorCode::Forbidden);
         assert!(err.message().contains("S3 delete failed"));
     }
 
@@ -911,7 +937,7 @@ mod tests {
     async fn exists_propagates_non_not_found_errors() {
         let (denied, _) = wire_store(wire_config(None), vec![error_response(403, "AccessDenied")]);
         let err = denied.exists("file.txt").await.unwrap_err();
-        assert_eq!(err.code(), ErrorCode::Internal);
+        assert_eq!(err.code(), ErrorCode::Forbidden);
         assert!(err.message().contains("S3 exists failed"));
 
         let (failed, _) = wire_store(
@@ -976,13 +1002,56 @@ mod tests {
         let items = store.list("logs", Some(2)).await.unwrap();
 
         assert_eq!(items.len(), 2);
-        assert_eq!(items[0].key, "uploads/logs/a.txt");
+        assert_eq!(items[0].key, "logs/a.txt");
         assert_eq!(items[0].size, 12);
         assert_eq!(items[1].size, 34);
 
         let request = http.actual_requests().next().unwrap();
         assert!(request.uri().contains("prefix=uploads%2Flogs"));
         assert!(request.uri().contains("max-keys=2"));
+    }
+
+    #[tokio::test]
+    async fn list_follows_continuation_tokens_to_the_limit() {
+        let page = |key: &str, next: Option<&str>| {
+            let truncated = next.map_or_else(
+                || "<IsTruncated>false</IsTruncated>".to_string(),
+                |token| {
+                    format!("<IsTruncated>true</IsTruncated><NextContinuationToken>{token}</NextContinuationToken>")
+                },
+            );
+            format!(
+                "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\
+                 <ListBucketResult xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\">\
+                 <Name>test-bucket</Name>{truncated}\
+                 <Contents><Key>{key}</Key><Size>1</Size></Contents>\
+                 </ListBucketResult>"
+            )
+        };
+        let (store, http) = wire_store(
+            wire_config(None),
+            vec![
+                ok_response(200, SdkBody::from(page("logs/a.txt", Some("page-2")))),
+                ok_response(200, SdkBody::from(page("logs/b.txt", None))),
+            ],
+        );
+
+        let items = store.list("logs", None).await.unwrap();
+
+        let keys: Vec<&str> = items.iter().map(|item| item.key.as_str()).collect();
+        assert_eq!(keys, ["logs/a.txt", "logs/b.txt"]);
+        let second = http.actual_requests().nth(1).unwrap();
+        assert!(second.uri().contains("continuation-token=page-2"));
+    }
+
+    #[tokio::test]
+    async fn download_reports_access_denied_as_forbidden() {
+        let (store, _http) =
+            wire_store(wire_config(None), vec![error_response(403, "AccessDenied")]);
+
+        let err = store.download("secret.txt").await.unwrap_err();
+
+        assert_eq!(err.code(), ErrorCode::Forbidden);
     }
 
     #[tokio::test]
@@ -1035,12 +1104,12 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn copy_maps_remote_failure_to_internal_error() {
+    async fn copy_of_a_missing_object_is_not_found() {
         let (store, _http) = wire_store(wire_config(None), vec![error_response(404, "NoSuchKey")]);
 
         let err = store.copy("a.txt", "b.txt").await.unwrap_err();
 
-        assert_eq!(err.code(), ErrorCode::Internal);
+        assert_eq!(err.code(), ErrorCode::NotFound);
         assert!(err.message().contains("S3 copy failed"));
     }
 
