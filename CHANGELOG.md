@@ -19,6 +19,7 @@ Notable changes, following [Keep a Changelog](https://keepachangelog.com/en/1.1.
 - **Breaking (bench)**: `RunProvenance` adds judge provenance and becomes non-exhaustive; construct from `Default` and use open patterns.
 - **tooling**: module layers move from `domains.toml` into Toven `[groups.*]`, which now enforce the allowed layer dependencies. Every `make` gate runs through Toven with `C=`/`W=`/`G=` selection and `make check-<group>`; `make test` runs nextest, `test-nextest` is removed, and `make test-default` plus `make test-affected` cover the default-features build.
 - **Breaking (deps)**: workspace dependencies move to their latest majors, including `rmcp` 3.9 (re-exported through `rskit-mcp` conversions), OpenTelemetry 0.33 with `tracing-opentelemetry` 0.34, `jsonwebtoken` 11, `jsonschema` 0.60, `validator` 0.21, `argon2` 0.6, `aes-gcm`/`chacha20poly1305` 0.11 and `async-nats` 0.52. OTLP export uses the `tls-ring` feature. `rand`, `base64`, `parking_lot` and `tower-http` stay on the lines the runtime stack shares, so each resolves to one copy.
+- **Breaking (process)**: `ProcessSpec` gains `env_remove` for dropping inherited variables; struct literals must set it.
 - **Breaking (process)**: `OutputObserver::with_stdout_bytes` and `with_stderr_bytes` take async sinks returning `AppResult<()>`; persistent byte callbacks also return `AppResult<()>`. Delivery applies backpressure and propagates failures, including during readiness. Incomplete observed output after the post-exit grace period returns a timeout error instead of silent output loss, for async and persistent processes.
 
 ### Fixed
@@ -27,6 +28,7 @@ Notable changes, following [Keep a Changelog](https://keepachangelog.com/en/1.1.
 - **worker**: pool shutdown reports accepted but unstarted work as cancelled, keeping it distinct from rejected submissions and failures in running tasks.
 - **process**: a descendant that outlives the leader and keeps the output pipes open no longer fails observed runs with a delivery timeout when the lifecycle policy owns the process group. After the post-exit grace period the async, PTY and persistent runners end the group, then deliver every byte. Policies that do not own descendants, and stalled sinks, still report the timeout.
 - **auth**: Argon2 password verification returns an error for malformed or unsupported hashes instead of reporting them as a password mismatch.
+- **git**: `GitCli` and version build metadata ignore inherited repository variables such as `GIT_DIR`, so inside a git hook they act on their own directory instead of the hook's repository. `REPOSITORY_ENV_VARS` lists them for callers that run git themselves.
 - **media**: SRT and VTT timestamps beyond the millisecond range return an error instead of overflowing.
 - **database**: `QueryParams::offset` saturates instead of overflowing on very large page numbers from query strings.
 - **process**: PTY runs release the parent's terminal handles after spawn, so Linux output readers finish when the child exits instead of waiting out the grace period.

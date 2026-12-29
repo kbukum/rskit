@@ -295,11 +295,11 @@ mod tests {
     use super::*;
 
     fn run_git(dir: &std::path::Path, args: &[&str]) {
-        let status = std::process::Command::new("git")
-            .args(args)
-            .current_dir(dir)
-            .status()
-            .unwrap();
+        let mut command = std::process::Command::new("git");
+        for var in crate::cli::REPOSITORY_ENV_VARS {
+            command.env_remove(var);
+        }
+        let status = command.args(args).current_dir(dir).status().unwrap();
         assert!(status.success(), "git {args:?} failed");
     }
 

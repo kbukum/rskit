@@ -7,8 +7,8 @@ use std::{
 use tokio_util::sync::CancellationToken;
 
 use crate::{
-    AppError, AppResult, EnvPolicy, InputPolicy, LifecyclePolicy, ProcessConfig, ProcessIo,
-    ProcessSpec, ProcessSupervisor, process_group::isolate,
+    AppError, AppResult, InputPolicy, LifecyclePolicy, ProcessConfig, ProcessIo, ProcessSpec,
+    ProcessSupervisor, process_group::isolate,
 };
 
 use super::cancel::spawn_cancel_thread;
@@ -242,12 +242,7 @@ fn spawn_child(
     if let Some(dir) = &spec.dir {
         cmd.current_dir(dir);
     }
-    if matches!(spec.env_policy, EnvPolicy::Empty) {
-        cmd.env_clear();
-    }
-    for (key, value) in &spec.env {
-        cmd.env(key, value);
-    }
+    spec.apply_environment(&mut cmd);
     if config.lifecycle.isolate_process_group {
         isolate(&mut cmd);
     }

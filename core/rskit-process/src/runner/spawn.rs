@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use tokio::process::{Child, Command as TokioCommand};
 
-use crate::{EnvPolicy, ProcessConfig, ProcessSpec, process_group::isolate_async};
+use crate::{ProcessConfig, ProcessSpec, process_group::isolate_async};
 
 /// Spawn `cmd`, retrying transient `ETXTBSY` ("text file busy") failures.
 ///
@@ -78,12 +78,7 @@ pub(in crate::runner) fn configure_command(
         cmd.current_dir(dir);
     }
 
-    if matches!(spec.env_policy, EnvPolicy::Empty) {
-        cmd.env_clear();
-    }
-    for (key, value) in &spec.env {
-        cmd.env(key, value);
-    }
+    spec.apply_environment(cmd.as_std_mut());
 
     if config.lifecycle.isolate_process_group {
         isolate_async(cmd);

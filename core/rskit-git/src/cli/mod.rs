@@ -10,4 +10,4 @@ mod tests;
 mod write;
 
 pub(crate) use oid::parse_oid;
-pub use runner::GitCli;
+pub use runner::{GitCli, REPOSITORY_ENV_VARS};

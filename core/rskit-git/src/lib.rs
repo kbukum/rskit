@@ -46,6 +46,7 @@ pub use auth::{
     AuthProvider, ChainAuthProvider, DefaultAuthProvider, EnvTokenAuthProvider, SigningConfig,
     StaticAuthProvider, TransportAuth,
 };
+pub use cli::REPOSITORY_ENV_VARS;
 pub use core::{Executor, Repository};
 pub use error::{GitError, is_file_too_large_error};
 pub use manage::{ConfigReader, Maintainer, RefManager, RemoteManager};

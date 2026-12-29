@@ -25,6 +25,8 @@ pub struct ProcessSpec {
     pub dir: Option<PathBuf>,
     /// Environment variables to set.
     pub env: HashMap<String, String>,
+    /// Inherited environment variables to drop before [`env`](Self::env) is applied.
+    pub env_remove: Vec<String>,
     /// Environment inheritance policy.
     pub env_policy: EnvPolicy,
 }
@@ -38,8 +40,27 @@ impl ProcessSpec {
             args: Vec::new(),
             dir: None,
             env: HashMap::new(),
+            env_remove: Vec::new(),
             env_policy: EnvPolicy::Inherit,
         }
+    }
+
+    /// Do not pass the named variable down from the parent environment.
+    #[must_use]
+    pub fn env_remove<K: Into<String>>(mut self, key: K) -> Self {
+        self.env_remove.push(key.into());
+        self
+    }
+
+    /// Apply the environment policy, removals, and overrides to `cmd`.
+    pub(crate) fn apply_environment(&self, cmd: &mut std::process::Command) {
+        if matches!(self.env_policy, EnvPolicy::Empty) {
+            cmd.env_clear();
+        }
+        for key in &self.env_remove {
+            cmd.env_remove(key);
+        }
+        cmd.envs(&self.env);
     }
 
     /// Add a command-line argument.

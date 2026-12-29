@@ -33,10 +33,11 @@ repos:
     rev: 83d9cd684c87d95d656c1458ef04895a7f1cbd8e  # frozen: v8.30.1
     hooks:
       - id: gitleaks
+        entry: scripts/without-git-env.sh --keep-index gitleaks git --pre-commit --redact --staged --verbose
         stages: [pre-commit]
       - id: gitleaks
         name: Detect hardcoded secrets (history)
-        entry: gitleaks git --redact --verbose
+        entry: scripts/without-git-env.sh gitleaks git --redact --verbose
         stages: [pre-push, manual]
 
   - repo: https://github.com/DavidAnson/markdownlint-cli2
@@ -66,31 +67,32 @@ repos:
       - id: ruff-format
         args: [--check]
 
+  # Local hooks run through without-git-env.sh so nothing they start acts on the hook's repository.
   - repo: local
     hooks:
       - id: links
         name: offline link and anchor check
         # `make hooks` installs the pinned lychee.
-        entry: sh -c 'git ls-files -z "*.md" | xargs -0 lychee --offline --include-fragments --no-progress'
+        entry: scripts/without-git-env.sh sh -c 'git ls-files -z "*.md" | xargs -0 lychee --offline --include-fragments --no-progress'
         language: system
         types: [markdown]
         pass_filenames: false
       - id: agent-guard-test
         name: agent guard tests
-        entry: python3 .github/hooks/test_guard.py
+        entry: scripts/without-git-env.sh python3 .github/hooks/test_guard.py
         language: system
         files: ^\.github/hooks/
         pass_filenames: false
       - id: cargo-fmt
         name: cargo fmt
-        entry: sh -ec 'for w in core contrib examples; do cargo fmt --manifest-path "$w/Cargo.toml" --all --check; done'
+        entry: scripts/without-git-env.sh sh -ec 'for w in core contrib examples; do cargo fmt --manifest-path "$w/Cargo.toml" --all --check; done'
         language: system
         types: [rust]
         pass_filenames: false
         stages: [pre-commit]
       - id: affected-checks
         name: lint, affected tests, and tooling tests
-        entry: make lint test-affected test-python
+        entry: scripts/without-git-env.sh make lint test-affected test-python
         language: system
         always_run: true
         pass_filenames: false

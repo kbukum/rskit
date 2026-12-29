@@ -20,6 +20,33 @@ from .paths import ROOT
 T = TypeVar("T")
 _UNSET = object()
 
+# Variables that point git at a repository (`git rev-parse --local-env-vars`, minus the `-c` configuration
+# carriers). Git exports them to hooks; inherited by a child they redirect it away from `cwd`.
+_REPOSITORY_ENV_VARS = frozenset(
+    {
+        "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+        "GIT_COMMON_DIR",
+        "GIT_CONFIG",
+        "GIT_DIR",
+        "GIT_GRAFT_FILE",
+        "GIT_IMPLICIT_WORK_TREE",
+        "GIT_INDEX_FILE",
+        "GIT_NO_REPLACE_OBJECTS",
+        "GIT_OBJECT_DIRECTORY",
+        "GIT_PREFIX",
+        "GIT_REPLACE_REF_BASE",
+        "GIT_SHALLOW_FILE",
+        "GIT_WORK_TREE",
+    }
+)
+
+
+def child_env(overrides: Mapping[str, str] | None = None) -> dict[str, str]:
+    """Return the environment for a child process, without inherited repository variables."""
+
+    env = {key: value for key, value in os.environ.items() if key not in _REPOSITORY_ENV_VARS}
+    return {**env, **(overrides or {})}
+
 
 @dataclass(frozen=True)
 class ParallelTask(Generic[T]):
@@ -55,7 +82,7 @@ def run(
         completed = subprocess.run(
             list(command),
             cwd=cwd,
-            env=None if env is None else {**os.environ, **dict(env)},
+            env=child_env(env),
             input=stdin,
             text=True,
             capture_output=capture,
@@ -94,7 +121,7 @@ def run_streamed(
         with subprocess.Popen(
             list(command),
             cwd=cwd,
-            env=None if env is None else {**os.environ, **dict(env)},
+            env=child_env(env),
             text=True,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,

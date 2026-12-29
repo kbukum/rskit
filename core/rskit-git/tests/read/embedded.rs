@@ -248,7 +248,10 @@ fn run_git(dir: &Path, args: &[&str]) -> String {
 }
 
 fn run_git_allow_failure(dir: &Path, args: &[&str]) -> rskit_process::ProcessResult {
-    let cmd = ProcessSpec::new("git").args(args.iter().copied()).dir(dir);
+    let cmd = rskit_git::REPOSITORY_ENV_VARS.iter().fold(
+        ProcessSpec::new("git").args(args.iter().copied()).dir(dir),
+        |cmd, var| cmd.env_remove(*var),
+    );
     run(&cmd, &ProcessConfig::default().with_timeout(None)).expect("failed to run git")
 }
 

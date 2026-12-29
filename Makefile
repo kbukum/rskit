@@ -1,3 +1,6 @@
+# Git exports repository variables to hooks; a test that inherits GIT_DIR would rewrite that repository.
+unexport $(shell git rev-parse --local-env-vars 2>/dev/null)
+
 .PHONY: all setup hooks lint-repo check-locked check-code build test test-default test-doc test-python test-affected coverage coverage-changed test-coverage lint fmt fmt-check check check-fast check-facade-features \
        doc deny check-l7-edges check-workspace-deps-sync check-topology check-public-api release-plan release-status release-readiness release-coverage \
        release-bump release-tag publish-dry-run release-publish release-sbom depgraphs clean help ci ci-test ci-lint ci-fmt ensure-act structure toven-canary lock

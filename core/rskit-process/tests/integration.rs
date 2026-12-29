@@ -175,6 +175,24 @@ async fn scrub_env_starts_with_empty_environment() {
 }
 
 #[tokio::test]
+async fn env_remove_drops_inherited_variables_before_overrides() {
+    let command = ProcessSpec::new("/usr/bin/env")
+        .env_remove("PATH")
+        .env_remove("HOME")
+        .env("HOME", "override");
+    let result = run_with_cancel(
+        &command,
+        &ProcessConfig::default(),
+        CancellationToken::new(),
+    )
+    .await
+    .unwrap();
+
+    assert!(result.stdout.lines().any(|line| line == "HOME=override"));
+    assert!(!result.stdout.lines().any(|line| line.starts_with("PATH=")));
+}
+
+#[tokio::test]
 async fn max_output_bytes_limits_captured_output() {
     let payload = "x".repeat(256);
     let command = ProcessSpec::new("/usr/bin/printf").args(["%s", payload.as_str()]);
