@@ -136,6 +136,7 @@ ensure_cargo_tools() {
   ensure_cargo_tool cargo-cyclonedx cargo-cyclonedx --locked
   ensure_cargo_tool cargo-depgraph cargo-depgraph --locked
   ensure_cargo_tool cargo-public-api cargo-public-api --version "${CARGO_PUBLIC_API_VERSION:-0.52.0}" --locked
+  ensure_cargo_tool lychee lychee --version 0.24.2 --locked
 }
 
 install_system_tools() {

@@ -1,0 +1,6 @@
+{
+  // Command routers are single-paragraph prompts after front matter, so they carry no heading.
+  "MD013": false,
+  "MD041": false,
+  "MD060": false
+}
