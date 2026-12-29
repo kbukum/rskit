@@ -27,10 +27,13 @@ Notable changes, following [Keep a Changelog](https://keepachangelog.com/en/1.1.
 - **worker**: pool shutdown reports accepted but unstarted work as cancelled, keeping it distinct from rejected submissions and failures in running tasks.
 - **process**: a descendant that outlives the leader and keeps the output pipes open no longer fails observed runs with a delivery timeout when the lifecycle policy owns the process group. After the post-exit grace period the async, PTY and persistent runners end the group, then deliver every byte. Policies that do not own descendants, and stalled sinks, still report the timeout.
 - **auth**: Argon2 password verification returns an error for malformed or unsupported hashes instead of reporting them as a password mismatch.
+- **media**: SRT and VTT timestamps beyond the millisecond range return an error instead of overflowing.
+- **database**: `QueryParams::offset` saturates instead of overflowing on very large page numbers from query strings.
 - **process**: PTY runs release the parent's terminal handles after spawn, so Linux output readers finish when the child exits instead of waiting out the grace period.
 
 ### Security
 
+- Releases publish to crates.io through trusted publishing from the protected `release` environment; no long-lived registry token is used.
 - **Breaking (time)**: Replace unmaintained `chrono` with `jiff::Timestamp` for UTC timestamps, keeping the RFC 3339 wire format. Reset token generation now reports out-of-range expiry, and API-key rotation uses `jiff::SignedDuration`.
 - Update `libz-sys`, `libsqlite3-sys`, `serde_json` and `url` to patched releases. NATS keeps token and username/password authentication without enabling the unused NKey dependency.
 - Update `rustls` to 0.23.46, `quinn-proto` to 0.11.19 and `zip` to 9 to resolve RUSTSEC-2026-0346 to 0349 and the `quinn-proto` and `zip` advisories; `rskit-fs` archive extraction adapts to the zip 9 name API.
