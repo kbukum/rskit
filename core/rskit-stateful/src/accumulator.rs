@@ -1,9 +1,9 @@
 //! Core accumulator implementation.
 
-use parking_lot::Mutex;
+use parking_lot::{Mutex, RwLock};
 use tokio::time::Instant;
 
-use rskit_errors::AppResult;
+use rskit_errors::{AppError, AppResult, ErrorCode};
 
 use crate::config::AccumulatorConfig;
 use crate::store::Store;
@@ -13,7 +13,13 @@ struct AccumulatorState {
     last_flush: Option<Instant>,
 }
 
+fn closed_error() -> AppError {
+    AppError::new(ErrorCode::Conflict, "accumulator is closed")
+}
+
 /// Accumulates values until explicitly flushed or a trigger fires.
+///
+/// Once closed (directly, or by its [`Manager`](crate::Manager) expiring or closing it), writes fail with [`ErrorCode::Conflict`].
 pub struct Accumulator<V>
 where
     V: Clone,
@@ -21,6 +27,8 @@ where
     store: Box<dyn Store<V>>,
     config: AccumulatorConfig<V>,
     state: Mutex<AccumulatorState>,
+    /// Writes hold it shared, so closing waits for them; recursive reads let triggers call back in.
+    closed: RwLock<bool>,
 }
 
 impl<V> Accumulator<V>
@@ -37,11 +45,28 @@ where
                 created_at: Instant::now(),
                 last_flush: None,
             }),
+            closed: RwLock::new(false),
         }
     }
 
     /// Append a value and return flushed values if a trigger fires.
     pub fn append(&self, value: V) -> AppResult<Option<Vec<V>>> {
+        self.try_append(value)
+            .unwrap_or_else(|_| Err(closed_error()))
+    }
+
+    /// `Err` hands the value back when the accumulator is closed.
+    pub(crate) fn try_append(&self, value: V) -> Result<AppResult<Option<Vec<V>>>, V> {
+        let closed = self.closed.read_recursive();
+        if *closed {
+            return Err(value);
+        }
+        let result = self.append_open(value);
+        drop(closed);
+        Ok(result)
+    }
+
+    fn append_open(&self, value: V) -> AppResult<Option<Vec<V>>> {
         self.store.append(value)?;
         self.enforce_max_size()?;
 
@@ -62,7 +87,12 @@ where
 
     /// Flush and return all buffered values.
     pub fn flush(&self) -> AppResult<Vec<V>> {
+        let closed = self.closed.read_recursive();
+        if *closed {
+            return Err(closed_error());
+        }
         let values = self.store.flush()?;
+        drop(closed);
         self.state.lock().last_flush = Some(Instant::now());
         Ok(values)
     }
@@ -93,7 +123,13 @@ where
 
     /// Refresh the accumulator activity timestamp.
     pub fn touch(&self) -> AppResult<()> {
-        self.store.touch()
+        let closed = self.closed.read_recursive();
+        if *closed {
+            return Err(closed_error());
+        }
+        let result = self.store.touch();
+        drop(closed);
+        result
     }
 
     /// Return the time elapsed since the last flush, or creation if never flushed.
@@ -103,8 +139,29 @@ where
         Instant::now().duration_since(reference)
     }
 
-    /// Close the underlying store.
+    /// Stop accepting writes and close the underlying store. Later calls are no-ops.
     pub fn close(&self) -> AppResult<()> {
+        let mut closed = self.closed.write();
+        if *closed {
+            return Ok(());
+        }
+        *closed = true;
+        drop(closed);
+        self.release()
+    }
+
+    /// Mark the accumulator closed if it is expired, after any in-flight write. The caller releases it.
+    pub(crate) fn retire_if_expired(&self) -> AppResult<bool> {
+        let mut closed = self.closed.write();
+        let retire = !*closed && self.is_expired()?;
+        if retire {
+            *closed = true;
+        }
+        drop(closed);
+        Ok(retire)
+    }
+
+    pub(crate) fn release(&self) -> AppResult<()> {
         self.store.close()
     }
 

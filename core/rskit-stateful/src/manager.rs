@@ -114,9 +114,24 @@ where
         )))
     }
 
-    /// Append a value to the keyed accumulator.
+    /// Append a value to the keyed accumulator, creating a fresh one if the current one has been closed.
     pub fn append(&self, key: K, value: V) -> AppResult<Option<Vec<V>>> {
-        self.get_or_create(key)?.append(value)
+        let mut value = value;
+        loop {
+            let accumulator = self.get_or_create(key.clone())?;
+            match accumulator.try_append(value) {
+                Ok(result) => return result,
+                Err(returned) => value = returned,
+            }
+            let mut state = self.state.lock();
+            if state
+                .accumulators
+                .get(&key)
+                .is_some_and(|current| Arc::ptr_eq(current, &accumulator))
+            {
+                state.accumulators.remove(&key);
+            }
+        }
     }
 
     /// Flush a keyed accumulator.
@@ -143,7 +158,7 @@ where
 
     /// Remove expired accumulators, closing each and reporting the outcome.
     ///
-    /// Every expired accumulator is closed and removed from the manager, even when an earlier `close()` fails — a single failure neither aborts the sweep nor leaves a partially-closed entry stuck in the map. Each entry is claimed under the lock before being closed, so concurrent sweeps (or a racing [`Manager::close`]) never double-close an accumulator and only the caller that actually removed it reports it. The returned [`CleanupReport`] carries the removed keys and any aggregated error (see [`CleanupReport::error`]).
+    /// Every expired accumulator is closed and removed from the manager, even when an earlier `close()` fails — a single failure neither aborts the sweep nor leaves a partially-closed entry stuck in the map. Expiry is rechecked while the entry is claimed, after any in-flight write, so a refreshed accumulator is kept and concurrent sweeps (or a racing [`Manager::close`]) never double-close one. The returned [`CleanupReport`] carries the removed keys and any aggregated error (see [`CleanupReport::error`]).
     pub fn cleanup_expired(&self) -> CleanupReport<K> {
         let candidates: Vec<(K, Arc<Accumulator<V>>)> = {
             let state = self.state.lock();
@@ -157,15 +172,29 @@ where
         let mut removed = Vec::new();
         let mut errors = Vec::new();
         for (key, accumulator) in candidates {
-            match accumulator.is_expired() {
+            // Retiring under the map lock means no new writer can pick up an entry being removed.
+            let retired = {
+                let mut state = self.state.lock();
+                let current = state
+                    .accumulators
+                    .get(&key)
+                    .is_some_and(|current| Arc::ptr_eq(current, &accumulator));
+                let retired = if current {
+                    accumulator.retire_if_expired()
+                } else {
+                    Ok(false)
+                };
+                if matches!(retired, Ok(true)) {
+                    state.accumulators.remove(&key);
+                }
+                retired
+            };
+            match retired {
                 Ok(true) => {
-                    let claimed = self.state.lock().accumulators.remove(&key);
-                    if let Some(accumulator) = claimed {
-                        if let Err(err) = accumulator.close() {
-                            errors.push(err);
-                        }
-                        removed.push(key);
+                    if let Err(err) = accumulator.release() {
+                        errors.push(err);
                     }
+                    removed.push(key);
                 }
                 Ok(false) => {}
                 Err(err) => errors.push(err),
@@ -215,6 +244,101 @@ mod tests {
     use super::*;
     use crate::test_support::CountingStore;
     use crate::{AccumulatorConfig, MemoryStore, SizeTrigger};
+
+    /// Store whose first expiry check reports a stale entry and pauses until resumed.
+    struct PausingStore {
+        inner: MemoryStore<i32>,
+        checking: std::sync::mpsc::Sender<()>,
+        resume: Mutex<Option<std::sync::mpsc::Receiver<()>>>,
+    }
+
+    impl Store<i32> for PausingStore {
+        fn append(&self, value: i32) -> AppResult<()> {
+            self.inner.append(value)
+        }
+        fn pop_oldest(&self) -> AppResult<Option<i32>> {
+            self.inner.pop_oldest()
+        }
+        fn snapshot(&self) -> AppResult<Vec<i32>> {
+            self.inner.snapshot()
+        }
+        fn flush(&self) -> AppResult<Vec<i32>> {
+            self.inner.flush()
+        }
+        fn size(&self) -> AppResult<usize> {
+            self.inner.size()
+        }
+        fn touch(&self) -> AppResult<()> {
+            self.inner.touch()
+        }
+        fn last_activity(&self) -> AppResult<tokio::time::Instant> {
+            let resume = self.resume.lock().take();
+            let Some(resume) = resume else {
+                return self.inner.last_activity();
+            };
+            self.checking.send(()).unwrap();
+            resume.recv().unwrap();
+            Ok(tokio::time::Instant::now() - Duration::from_secs(3600))
+        }
+        fn close(&self) -> AppResult<()> {
+            self.inner.close()
+        }
+    }
+
+    #[test]
+    fn expiry_never_drops_a_concurrent_append() {
+        let (checking_tx, checking) = std::sync::mpsc::channel();
+        let (resume, resume_rx) = std::sync::mpsc::channel();
+        let resume_rx = Mutex::new(Some(resume_rx));
+        let manager = Arc::new(Manager::new(
+            AccumulatorConfig::new().with_ttl(Duration::from_secs(60)),
+            move || -> Box<dyn Store<i32>> {
+                match resume_rx.lock().take() {
+                    Some(resume) => Box::new(PausingStore {
+                        inner: MemoryStore::new(),
+                        checking: checking_tx.clone(),
+                        resume: Mutex::new(Some(resume)),
+                    }),
+                    None => Box::new(MemoryStore::new()),
+                }
+            },
+        ));
+        manager.append("a", 1).unwrap();
+
+        let sweep = std::thread::spawn({
+            let manager = Arc::clone(&manager);
+            move || manager.cleanup_expired().into_result().map(drop)
+        });
+        checking.recv().unwrap();
+        let (appended_tx, appended) = std::sync::mpsc::channel();
+        let writer = std::thread::spawn({
+            let manager = Arc::clone(&manager);
+            move || {
+                let result = manager.append("a", 2).map(drop);
+                appended_tx.send(()).unwrap();
+                result
+            }
+        });
+        // The append either completes now or waits for the sweep to finish with the entry.
+        let _ = appended.recv_timeout(Duration::from_millis(200));
+        resume.send(()).unwrap();
+        sweep.join().unwrap().unwrap();
+        writer.join().unwrap().unwrap();
+
+        let buffered = manager.flush(&"a").unwrap().unwrap_or_default();
+        assert!(buffered.contains(&2), "the append was lost: {buffered:?}");
+    }
+
+    #[test]
+    fn writes_through_a_held_handle_fail_after_close() {
+        let manager = Manager::new(AccumulatorConfig::new(), || {
+            Box::new(MemoryStore::<i32>::new())
+        });
+        let held = manager.get_or_create("a").unwrap();
+        manager.close().unwrap();
+
+        assert_eq!(held.append(1).unwrap_err().code(), ErrorCode::Conflict);
+    }
 
     #[test]
     fn manager_routes_values_by_key() {
