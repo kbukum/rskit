@@ -15,7 +15,6 @@ from ..cargo import discover_packages, package_manifest
 from ..paths import ROOT, WORKSPACES
 from ..process import run
 
-
 DISALLOWED_L7_EDGES = (
     ("rskit-inference", "rskit-llm"),
     ("rskit-inference", "rskit-embedding"),
@@ -46,7 +45,9 @@ def add_parser(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) 
     check_sub = parser.add_subparsers(dest="check_command", required=True)
 
     check_sub.add_parser("l7-edges", help="Check disallowed L7 dependency edges").set_defaults(func=run_l7_edges)
-    check_sub.add_parser("workspace-deps-sync", help="Check workspace dependency version sync").set_defaults(func=run_workspace_deps_sync)
+    check_sub.add_parser("workspace-deps-sync", help="Check workspace dependency version sync").set_defaults(
+        func=run_workspace_deps_sync
+    )
     check_sub.add_parser("topology", help="Check module topology guardrails").set_defaults(func=run_topology)
     check_sub.add_parser(
         "crowded-modules",
@@ -67,11 +68,14 @@ def add_parser(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) 
 # the security baseline requires continuous fuzzing for.
 REQUIRED_FUZZ_TARGETS = (
     "auth_jwt_decode",
+    "codec_framing",
+    "database_query",
     "encryption_envelope",
     "errors_problem_detail",
     "http_request_parse",
     "jwt_parser",
     "schema_validation",
+    "subtitle_parsers",
     "util_parsers",
     "validation_inputs",
 )
@@ -134,9 +138,51 @@ def run_readiness(args: argparse.Namespace) -> int:
     print("==> Running cargo-deny...")
     if run_workspace_deps_sync(args) != 0:
         return 1
-    run(["cargo", "deny", "--manifest-path", "core/Cargo.toml", "--config", "deny.toml", "check", "licenses", "advisories", "sources", "bans"])
-    run(["cargo", "deny", "--manifest-path", "contrib/Cargo.toml", "--config", "deny.contrib.toml", "check", "licenses", "advisories", "sources", "bans"])
-    run(["cargo", "deny", "--manifest-path", "examples/Cargo.toml", "--config", "deny.examples.toml", "check", "licenses", "advisories", "sources", "bans"])
+    run(
+        [
+            "cargo",
+            "deny",
+            "--manifest-path",
+            "core/Cargo.toml",
+            "--config",
+            "deny.toml",
+            "check",
+            "licenses",
+            "advisories",
+            "sources",
+            "bans",
+        ]
+    )
+    run(
+        [
+            "cargo",
+            "deny",
+            "--manifest-path",
+            "contrib/Cargo.toml",
+            "--config",
+            "deny.contrib.toml",
+            "check",
+            "licenses",
+            "advisories",
+            "sources",
+            "bans",
+        ]
+    )
+    run(
+        [
+            "cargo",
+            "deny",
+            "--manifest-path",
+            "examples/Cargo.toml",
+            "--config",
+            "deny.examples.toml",
+            "check",
+            "licenses",
+            "advisories",
+            "sources",
+            "bans",
+        ]
+    )
 
     print("==> Running cargo-audit...")
     for manifest in WORKSPACES.values():
@@ -144,9 +190,7 @@ def run_readiness(args: argparse.Namespace) -> int:
 
     print("==> Checking fuzz targets exist...")
     missing = [
-        target
-        for target in REQUIRED_FUZZ_TARGETS
-        if not (ROOT / "fuzz" / "fuzz_targets" / f"{target}.rs").exists()
+        target for target in REQUIRED_FUZZ_TARGETS if not (ROOT / "fuzz" / "fuzz_targets" / f"{target}.rs").exists()
     ]
     if missing:
         for target in missing:
@@ -165,9 +209,21 @@ def audit_lockfile(manifest: Path) -> None:
         # Cargo records serde_with's disabled weak dependency in the lockfile (Cargo #10801).
         tree = run(
             [
-                "cargo", "tree", "--manifest-path", str(manifest), "--locked",
-                "--workspace", "--all-features", "--target", "all",
-                "--edges", "normal,build,dev", "--prefix", "none", "--format", "{p}",
+                "cargo",
+                "tree",
+                "--manifest-path",
+                str(manifest),
+                "--locked",
+                "--workspace",
+                "--all-features",
+                "--target",
+                "all",
+                "--edges",
+                "normal,build,dev",
+                "--prefix",
+                "none",
+                "--format",
+                "{p}",
             ],
             capture=True,
         )
@@ -234,7 +290,12 @@ def check_runtime_panic_hazards() -> list[str]:
                 elif stripped and not stripped.startswith("#"):
                     pending_cfg_test = False
 
-                if not in_test_scope and not stripped.startswith("#") and not stripped.startswith("//") and hazard_re.search(line):
+                if (
+                    not in_test_scope
+                    and not stripped.startswith("#")
+                    and not stripped.startswith("//")
+                    and hazard_re.search(line)
+                ):
                     findings.append(f"{relative}:{line_no}:{line}")
                 brace_depth += line.count("{") - line.count("}")
                 if test_block_depth is not None and brace_depth < test_block_depth:
@@ -326,7 +387,9 @@ def run_workspace_deps_sync(_args: argparse.Namespace) -> int:
 
     all_packages = sorted({package for versions in workspace_dependency_versions.values() for package in versions})
     for package in all_packages:
-        owners = {name: versions[package] for name, versions in workspace_dependency_versions.items() if package in versions}
+        owners = {
+            name: versions[package] for name, versions in workspace_dependency_versions.items() if package in versions
+        }
         package_versions = {dep.version for dep in owners.values()}
         if len(package_versions) > 1:
             details = ", ".join(f"{name} {dep.name}={dep.version!r}" for name, dep in sorted(owners.items()))
@@ -372,7 +435,10 @@ def run_topology(_args: argparse.Namespace) -> int:
                 except ValueError:
                     continue
                 if target.startswith("contrib/") and crate != "rskit":
-                    errors.append(f"{rel}: {table_name}.{dep_name} points to {target}; only the facade may aggregate contrib adapters")
+                    errors.append(
+                        f"{rel}: {table_name}.{dep_name} points to {target}; "
+                        "only the facade may aggregate contrib adapters"
+                    )
                 if target.startswith("core/rskit-server") and crate == "rskit-grpc":
                     errors.append(f"{rel}: rskit-grpc must not depend on rskit-server")
 
@@ -383,7 +449,8 @@ def run_topology(_args: argparse.Namespace) -> int:
                     internal_target = internal_dependency_target(cargo_toml.parent, core_workspace_deps, dep_name, dep)
                     if effective_name.startswith("rskit-") and internal_target is not None:
                         errors.append(
-                            f"{rel}: L0 utility crate must not depend on internal {table_name}.{dep_name} ({effective_name}) pointing to {internal_target}"
+                            f"{rel}: L0 utility crate must not depend on internal "
+                            f"{table_name}.{dep_name} ({effective_name}) pointing to {internal_target}"
                         )
 
         if crate in {"rskit-http", "rskit-discovery"}:
@@ -441,9 +508,7 @@ def find_crowded_modules(roots: list[Path], threshold: int) -> list[tuple[str, i
         for dirpath, dirnames, filenames in os.walk(root):
             dirnames[:] = sorted(d for d in dirnames if d not in ("tests", "test_support"))
             count = sum(
-                1
-                for name in filenames
-                if name.endswith(".rs") and name not in ("mod.rs", "lib.rs", "test_support.rs")
+                1 for name in filenames if name.endswith(".rs") and name not in ("mod.rs", "lib.rs", "test_support.rs")
             )
             if count > threshold:
                 try:

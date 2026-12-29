@@ -22,7 +22,6 @@ on:
 
 permissions:
   contents: read
-  pull-requests: write
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -36,17 +35,22 @@ jobs:
     name: Benchmark
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    permissions:
+      contents: read
+      pull-requests: write  # benchmark comparison comment
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
 
-      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31  # stable
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31  # v1
         with:
           toolchain: stable
 
       - name: Install mold linker
         run: sudo apt-get install -y mold
 
-      - uses: Swatinem/rust-cache@df37377b3192c40600c03a34012e0a8131f55926  # v2.7.8
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0  # v2.9.3
         with:
           workspaces: |
             core
@@ -57,8 +61,8 @@ jobs:
         run: |
           set -euo pipefail
           : > raw-output.txt
-          cargo bench --manifest-path core/Cargo.toml -p rskit-bench --bench metrics -- --quick --output-format bencher | tee -a raw-output.txt
-          cargo bench --manifest-path core/Cargo.toml -p rskit-bench --bench core -- --quick --output-format bencher | tee -a raw-output.txt
+          cargo bench --locked --manifest-path core/Cargo.toml -p rskit-bench --bench metrics -- --quick --output-format bencher | tee -a raw-output.txt
+          cargo bench --locked --manifest-path core/Cargo.toml -p rskit-bench --bench core -- --quick --output-format bencher | tee -a raw-output.txt
           awk '/^bench:/ { printf "test rskit_bench_%03d ... %s\n", ++i, $0; next } { print }' raw-output.txt > output.txt
 
       - name: Store benchmark result

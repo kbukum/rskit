@@ -1,16 +1,10 @@
 name: CI
 
+# No paths-ignore: the required "CI Status" check must report on every PR, and the repository checks cover
+# Markdown-only changes. The `changes` job skips the Rust jobs when no code changed.
 on:
   push:
     branches: [main]
-    paths-ignore:
-      - '**.md'
-      - 'docs/**'
-      - 'LICENSE'
-      - '.github/ISSUE_TEMPLATE/**'
-      - '.github/PULL_REQUEST_TEMPLATE/**'
-  # No paths-ignore here: the required "CI Status" check must report on every
-  # PR. The `changes` job skips the Rust jobs when no code changed.
   pull_request:
     branches: [main]
   merge_group:
@@ -39,8 +33,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           fetch-depth: 0
-      - name: Check Python tooling runtime
-        run: python3 -c 'import sys; raise SystemExit(0 if sys.version_info >= (3, 11) else "Python 3.11+ is required")'
+          persist-credentials: false
       - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d  # v4.0.3
         id: filter
         with:
@@ -59,6 +52,7 @@ jobs:
               - 'deny.examples.toml'
               - 'rust-toolchain.toml'
               - 'rustfmt.toml'
+              - 'toven.toml'
               - '.github/workflows/ci.yml'
               - '.github/workflows/release.yml'
             # Actual crate sources — coverage is meaningless for workflow/infra
@@ -70,6 +64,43 @@ jobs:
               - '**/Cargo.lock'
 
   # ---------------------------------------------------------------------------
+  # Markdown, links, workflows, shell, Python, secrets, and the agent guard
+  # ---------------------------------------------------------------------------
+  repo-checks:
+    name: Repository Checks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          fetch-depth: 0  # the secret scan reads the full history
+          persist-credentials: false
+      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02  # v2.91.1
+        with:
+          tool: lychee@0.24.2
+      - run: make lint-repo
+        env:
+          PRE_COMMIT: pipx run pre-commit==4.7.0
+          GH_TOKEN: ${{ github.token }}  # zizmor online audits
+
+  # ---------------------------------------------------------------------------
+  # Committed lockfiles must satisfy the manifests
+  # ---------------------------------------------------------------------------
+  lockfiles:
+    name: Lockfiles
+    needs: changes
+    if: needs.changes.outputs.rust-code == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31  # v1
+        with:
+          toolchain: "1.97"
+      - run: |
+          make check-locked
+
+  # ---------------------------------------------------------------------------
   # Python repository tooling tests
   # ---------------------------------------------------------------------------
   python-tooling:
@@ -79,6 +110,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
       - name: Check Python tooling runtime
         run: python3 -c 'import sys; raise SystemExit(0 if sys.version_info >= (3, 11) else "Python 3.11+ is required")'
       - name: Run Python tooling tests
@@ -94,14 +127,16 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31  # stable
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31  # v1
         with:
           toolchain: "1.97"
           components: rustfmt
       - run: |
-          cd core && cargo fmt --all --check
-          cd ../contrib && cargo fmt --all --check
-          cd ../examples && cargo fmt --all --check
+          for workspace in core contrib examples; do
+            cargo fmt --manifest-path "$workspace/Cargo.toml" --all --check
+          done
 
   # ---------------------------------------------------------------------------
   # Clippy (uses the pinned repository toolchain and all features)
@@ -115,26 +150,30 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           fetch-depth: 0
-      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31  # stable
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31  # v1
         with:
           toolchain: "1.97"
           components: clippy
       - name: Install mold linker
         run: sudo apt-get install -y mold
-      - uses: Swatinem/rust-cache@df37377b3192c40600c03a34012e0a8131f55926  # v2.7.8
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0  # v2.9.3
         with:
           workspaces: |
             core
             contrib
             examples
       - name: Run clippy (changed packages on PRs, full otherwise)
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
-          export CARGO="$(rustup which cargo)"
-          export RUSTC="$(rustup which rustc)"
-          if [ "${{ github.event_name }}" = "pull_request" ]; then
+          CARGO="$(rustup which cargo)"
+          RUSTC="$(rustup which rustc)"
+          export CARGO RUSTC
+          if [ "$GITHUB_EVENT_NAME" = "pull_request" ]; then
             ./scripts/rskit_tool.py ci lint \
               --scope changed \
-              --changed-base "${{ github.event.pull_request.base.sha }}...${{ github.sha }}" \
+              --changed-base "${BASE_SHA}...${GITHUB_SHA}" \
               --feature-mode all \
               --jobs 3
           else
@@ -163,35 +202,40 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           fetch-depth: 0
-      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31  # stable
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31  # v1
         with:
           toolchain: "1.97"
       - name: Install mold linker (Linux)
         if: runner.os == 'Linux'
         run: sudo apt-get install -y mold
-      - uses: Swatinem/rust-cache@df37377b3192c40600c03a34012e0a8131f55926  # v2.7.8
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0  # v2.9.3
         with:
           key: ${{ matrix.os }}-1.97-${{ matrix.feature-mode }}
           workspaces: |
             core
             contrib
             examples
-      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02  # v2
+      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02  # v2.91.1
         with:
-          tool: cargo-nextest
+          tool: cargo-nextest@0.9.152
       - name: Run selected tests
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          FEATURE_MODE: ${{ matrix.feature-mode }}
         run: |
-          export CARGO="$(rustup which cargo)"
-          export RUSTC="$(rustup which rustc)"
-          if [ "${{ github.event_name }}" = "pull_request" ]; then
+          CARGO="$(rustup which cargo)"
+          RUSTC="$(rustup which rustc)"
+          export CARGO RUSTC
+          if [ "$GITHUB_EVENT_NAME" = "pull_request" ]; then
             ./scripts/rskit_tool.py ci test \
               --scope changed \
-              --changed-base "${{ github.event.pull_request.base.sha }}...${{ github.sha }}" \
-              --feature-mode "${{ matrix.feature-mode }}" \
+              --changed-base "${BASE_SHA}...${GITHUB_SHA}" \
+              --feature-mode "$FEATURE_MODE" \
               --profile ci \
               --jobs 3
           else
-            ./scripts/rskit_tool.py ci test --scope all --feature-mode "${{ matrix.feature-mode }}" --profile ci --jobs 3
+            ./scripts/rskit_tool.py ci test --scope all --feature-mode "$FEATURE_MODE" --profile ci --jobs 3
           fi
 
   # ---------------------------------------------------------------------------
@@ -211,12 +255,13 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           fetch-depth: 0
-      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31  # stable
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31  # v1
         with:
           toolchain: "1.97"
       - name: Install mold linker
         run: sudo apt-get install -y mold
-      - uses: Swatinem/rust-cache@df37377b3192c40600c03a34012e0a8131f55926  # v2.7.8
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0  # v2.9.3
         with:
           key: ubuntu-latest-1.97-msrv-${{ matrix.feature-mode }}
           workspaces: |
@@ -224,17 +269,21 @@ jobs:
             contrib
             examples
       - name: Run selected MSRV checks
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          FEATURE_MODE: ${{ matrix.feature-mode }}
         run: |
-          export CARGO="$(rustup which cargo)"
-          export RUSTC="$(rustup which rustc)"
-          if [ "${{ github.event_name }}" = "pull_request" ]; then
+          CARGO="$(rustup which cargo)"
+          RUSTC="$(rustup which rustc)"
+          export CARGO RUSTC
+          if [ "$GITHUB_EVENT_NAME" = "pull_request" ]; then
             ./scripts/rskit_tool.py ci msrv \
               --scope changed \
-              --changed-base "${{ github.event.pull_request.base.sha }}...${{ github.sha }}" \
-              --feature-mode "${{ matrix.feature-mode }}" \
+              --changed-base "${BASE_SHA}...${GITHUB_SHA}" \
+              --feature-mode "$FEATURE_MODE" \
               --jobs 3
           else
-            ./scripts/rskit_tool.py ci msrv --scope all --feature-mode "${{ matrix.feature-mode }}" --jobs 3
+            ./scripts/rskit_tool.py ci msrv --scope all --feature-mode "$FEATURE_MODE" --jobs 3
           fi
 
   # ---------------------------------------------------------------------------
@@ -249,21 +298,23 @@ jobs:
       RUSTDOCFLAGS: "-D warnings"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31  # stable
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31  # v1
         with:
           toolchain: "1.97"
       - name: Install mold linker
         run: sudo apt-get install -y mold
-      - uses: Swatinem/rust-cache@df37377b3192c40600c03a34012e0a8131f55926  # v2.7.8
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0  # v2.9.3
         with:
           workspaces: |
             core
             contrib
             examples
       - run: |
-          cargo doc --manifest-path core/Cargo.toml --workspace --no-deps --document-private-items
-          cargo doc --manifest-path contrib/Cargo.toml --workspace --no-deps --document-private-items
-          cargo doc --manifest-path examples/Cargo.toml --workspace --no-deps --document-private-items
+          for workspace in core contrib examples; do
+            cargo doc --locked --manifest-path "$workspace/Cargo.toml" --workspace --no-deps --document-private-items
+          done
 
   # ---------------------------------------------------------------------------
   # Coverage (runs on pinned Linux only, uploads LCOV)
@@ -277,23 +328,24 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           fetch-depth: 0
+          persist-credentials: false
       - name: Check Python tooling runtime
         run: python3 -c 'import sys; raise SystemExit(0 if sys.version_info >= (3, 11) else "Python 3.11+ is required")'
-      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31  # stable
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31  # v1
         with:
           toolchain: "1.97"
           components: llvm-tools-preview
       - name: Install mold linker
         run: sudo apt-get install -y mold
-      - uses: Swatinem/rust-cache@df37377b3192c40600c03a34012e0a8131f55926  # v2.7.8
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0  # v2.9.3
         with:
           workspaces: |
             core
             contrib
             examples
-      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02  # v2
+      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02  # v2.91.1
         with:
-          tool: cargo-nextest,cargo-llvm-cov
+          tool: cargo-nextest@0.9.152,cargo-llvm-cov@0.9.4
       - name: Install the pinned Toven release
         id: toven
         # Pinned by immutable commit SHA; the action installs the Toven release
@@ -304,11 +356,14 @@ jobs:
         # (line 90%, security-set 95%, per-module floors). On a PR the run is
         # scoped to crates changed against the base and gated at the config's
         # `changed_line` floor; on push it measures and gates the full workspace.
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          TOVEN: ${{ steps.toven.outputs.toven }}
         run: |
-          if [ "${{ github.event_name }}" = "pull_request" ]; then
-            "${{ steps.toven.outputs.toven }}" coverage --base "${{ github.event.pull_request.base.sha }}" --merge-base
+          if [ "$GITHUB_EVENT_NAME" = "pull_request" ]; then
+            "$TOVEN" coverage --base "$BASE_SHA" --merge-base
           else
-            "${{ steps.toven.outputs.toven }}" coverage
+            "$TOVEN" coverage
           fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         if: failure()
@@ -316,7 +371,7 @@ jobs:
           name: coverage-debug
           path: target/toven/coverage
           if-no-files-found: ignore
-      - uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5  # v5
+      - uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5  # v7.1.1
         with:
           directory: target/toven/coverage
           fail_ci_if_error: false
@@ -333,9 +388,11 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
       - name: Check Python tooling runtime
         run: python3 -c 'import sys; raise SystemExit(0 if sys.version_info >= (3, 11) else "Python 3.11+ is required")'
-      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31  # stable
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31  # v1
         with:
           toolchain: "1.97"
       - name: Install nightly for rustdoc JSON
@@ -347,11 +404,14 @@ jobs:
         # Pinned by immutable commit SHA; the action installs the Toven release
         # built from that commit (checksum + keyless Sigstore signature verified).
         uses: kbukum/toven/.github/actions/toven@82cd862dc36b942503f62552a9162797bf002ad8 # v0.1.0-alpha.16
-      - run: '"${{ steps.toven.outputs.toven }}" run topology'
-      - run: '"${{ steps.toven.outputs.toven }}" run l7-edges'
-      - run: '"${{ steps.toven.outputs.toven }}" run public-api'
-      - name: Declare-only aggregator guard
-        run: make TOVEN="${{ steps.toven.outputs.toven }}" structure
+      - name: Check topology, dependency edges, public API, and declare-only modules
+        env:
+          TOVEN: ${{ steps.toven.outputs.toven }}
+        run: |
+          "$TOVEN" run topology
+          "$TOVEN" run l7-edges
+          "$TOVEN" run public-api
+          make structure
 
   # ---------------------------------------------------------------------------
   # Supply-chain audit (cargo-deny + cargo-audit)
@@ -363,14 +423,16 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
       - name: Check Python tooling runtime
         run: python3 -c 'import sys; raise SystemExit(0 if sys.version_info >= (3, 11) else "Python 3.11+ is required")'
-      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31  # stable
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31  # v1
         with:
           toolchain: "1.97"
-      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02  # v2
+      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02  # v2.91.1
         with:
-          tool: cargo-deny@0.20.2,cargo-audit
+          tool: cargo-deny@0.20.2,cargo-audit@0.23.0
       - name: Install nightly for rustdoc JSON
         run: rustup toolchain install nightly --profile minimal
       - name: Install cargo-public-api
@@ -378,7 +440,10 @@ jobs:
       - name: Install the pinned Toven release
         id: toven
         uses: kbukum/toven/.github/actions/toven@82cd862dc36b942503f62552a9162797bf002ad8 # v0.1.0-alpha.16
-      - run: '"${{ steps.toven.outputs.toven }}" run readiness'
+      - name: Run release readiness checks
+        env:
+          TOVEN: ${{ steps.toven.outputs.toven }}
+        run: '"$TOVEN" run readiness'
 
   # ---------------------------------------------------------------------------
   # Gate: Aggregate status for branch protection
@@ -386,23 +451,15 @@ jobs:
   ci-status:
     name: CI Status
     if: always()
-    needs: [changes, python-tooling, fmt, clippy, test, msrv, docs, guardrails, coverage, security]
+    needs: [changes, repo-checks, lockfiles, python-tooling, fmt, clippy, test, msrv, docs, guardrails, coverage, security]
     runs-on: ubuntu-latest
     steps:
       - name: Evaluate results
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
         run: |
-          results=("${{ needs.changes.result }}" \
-                   "${{ needs.python-tooling.result }}" \
-                   "${{ needs.fmt.result }}" \
-                   "${{ needs.clippy.result }}" \
-                   "${{ needs.test.result }}" \
-                   "${{ needs.msrv.result }}" \
-                   "${{ needs.docs.result }}" \
-                   "${{ needs.guardrails.result }}" \
-                   "${{ needs.coverage.result }}" \
-                   "${{ needs.security.result }}")
-          for r in "${results[@]}"; do
-            if [[ "$r" == "failure" || "$r" == "cancelled" ]]; then
+          for result in $RESULTS; do
+            if [[ "$result" == "failure" || "$result" == "cancelled" ]]; then
               echo "::error::CI failed — one or more jobs did not succeed."
               exit 1
             fi

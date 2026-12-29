@@ -11,7 +11,6 @@ from ..git import changed_paths
 from ..paths import WORKSPACES
 from ..process import ParallelTask, command_exists, run, run_parallel
 
-
 FEATURE_MODES = ("default", "all", "both")
 SCOPES = ("all", "changed")
 
@@ -178,6 +177,7 @@ def run_workspace_tests(
                 "cargo",
                 "nextest",
                 "run",
+                "--locked",
                 "--manifest-path",
                 str(WORKSPACES[workspace]),
                 *selection,
@@ -196,6 +196,7 @@ def run_workspace_tests(
                     "cargo",
                     "test",
                     "--doc",
+                    "--locked",
                     "--manifest-path",
                     str(WORKSPACES[workspace]),
                     *selection,
@@ -212,6 +213,7 @@ def run_workspace_lint(workspace: str, packages: Sequence[Package], *, feature_m
             [
                 "cargo",
                 "clippy",
+                "--locked",
                 "--manifest-path",
                 str(WORKSPACES[workspace]),
                 *package_selection_args(workspace, packages),
@@ -232,6 +234,7 @@ def run_workspace_msrv(workspace: str, packages: Sequence[Package], *, feature_m
             [
                 "cargo",
                 "check",
+                "--locked",
                 "--manifest-path",
                 str(WORKSPACES[workspace]),
                 *package_selection_args(workspace, packages),

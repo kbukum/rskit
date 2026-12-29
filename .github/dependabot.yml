@@ -12,8 +12,29 @@ updates:
       prefix: "ci"
     labels:
       - "area:ci"
+    cooldown:
+      default-days: 7
     groups:
       actions:
+        patterns:
+          - "*"
+
+  # ── pre-commit hooks ────────────────────────────────────────────────────────
+  - package-ecosystem: "pre-commit"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "friday"
+      time: "09:00"
+      timezone: "Etc/UTC"
+    commit-message:
+      prefix: "ci"
+    labels:
+      - "area:ci"
+    cooldown:
+      default-days: 7
+    groups:
+      hooks:
         patterns:
           - "*"
 
@@ -40,7 +61,7 @@ updates:
       - "rust"
     open-pull-requests-limit: 15
     cooldown:
-      default-days: 3
+      default-days: 7
       semver-major-days: 14
       semver-minor-days: 7
     groups:
