@@ -13,6 +13,12 @@ FFmpeg CLI backend for video/audio processing.
 - Optional path-root confinement for user-provided local input/output paths
 - Compiles `MediaPipeline` operations into FFmpeg CLI arguments
 
+## Untrusted input
+
+String parameters such as overlay text, positions, and LUT paths are escaped, so they cannot add filters. Colors are validated, LUT and HLS segment paths are confined to `path_root`, and RTMP outputs must use `rtmp://` or `rtmps://`.
+
+Unknown filter names (including `filters::custom_video` / `custom_audio`) and `OutputConfig::extra` options beyond a small safe set are raw FFmpeg input that can read or write any file. They are rejected unless the config opts in with `Config::with_raw_passthrough`; only do that when operations come from trusted code.
+
 ## Usage
 
 ```toml

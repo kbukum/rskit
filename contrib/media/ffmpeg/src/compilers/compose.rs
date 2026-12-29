@@ -5,6 +5,7 @@ use rskit_media::ops::{ConcatOp, MixAudioOp, OverlayOp, OverlayPosition, Replace
 
 use super::CompileContext;
 use crate::command::FfmpegInput;
+use crate::filtergraph::escape_value;
 
 pub(crate) fn compile_overlay(ctx: &mut CompileContext, overlay: &OverlayOp) -> AppResult<()> {
     ctx.cmd.inputs.push(FfmpegInput {
@@ -18,7 +19,9 @@ pub(crate) fn compile_overlay(ctx: &mut CompileContext, overlay: &OverlayOp) -> 
         OverlayPosition::BottomLeft(x, y) => format!("{x}:H-h-{y}"),
         OverlayPosition::BottomRight(x, y) => format!("W-w-{x}:H-h-{y}"),
         OverlayPosition::Center => "(W-w)/2:(H-h)/2".into(),
-        OverlayPosition::Custom { x, y } => format!("{x}:{y}"),
+        OverlayPosition::Custom { x, y } => {
+            format!("x={}:y={}", escape_value(x)?, escape_value(y)?)
+        }
     };
     let idx = ctx.cmd.inputs.len() - 1;
     ctx.cmd.complex_filter = Some(format!("[0][{idx}]overlay={pos}"));
