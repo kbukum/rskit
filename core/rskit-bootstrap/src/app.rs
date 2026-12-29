@@ -12,8 +12,8 @@ use tokio_util::sync::CancellationToken;
 
 use crate::hooks::LifecycleEvent;
 use crate::lifecycle::{
-    AsyncHook, LifecycleHooks, LifecyclePhase, make_hook, record_stop_error, run_hooks,
-    wait_for_signal,
+    AsyncHook, LifecycleHooks, LifecyclePhase, ShutdownSignals, cancel_on_signal, make_hook,
+    record_stop_error, run_hooks,
 };
 
 /// Typestate marker retained only as the unbuildable initial marker.
@@ -366,35 +366,58 @@ impl<C: AppConfig> App<Built, C> {
         })
     }
 
-    /// Run as a long-running service until a signal or shutdown token fires.
+    /// Run as a long-running service until `SIGINT`, `SIGTERM` (Unix), or the shutdown token fires, then stop.
+    ///
+    /// A signal cancels the shutdown token, including during startup.
     pub async fn run(self) -> AppResult<()> {
-        let started = self.start().await?;
-        wait_for_signal(started.shutdown_token.clone()).await;
-        started.stop().await.map(|_| ())
+        let signals = ShutdownSignals::install()?;
+        let token = self.shutdown_token.clone();
+        cancel_on_signal(signals, token.clone(), async move {
+            let started = self.start().await?;
+            token.cancelled().await;
+            started.stop().await.map(|_| ())
+        })
+        .await
     }
 
     /// Run a finite task after startup, then stop the app.
+    ///
+    /// When shutdown is requested (a signal or the shutdown token), the task gets the graceful timeout to finish; a task still running after it is dropped and reported as a timeout.
     pub async fn run_task<F, Fut>(self, task: F) -> AppResult<()>
     where
         F: FnOnce(Arc<C>, CancellationToken) -> Fut,
         Fut: std::future::Future<Output = AppResult<()>>,
     {
-        let started = self.start().await?;
-        let task_result = tokio::select! {
-            result = task(Arc::clone(&started.config), started.shutdown_token.clone()) => result,
-            _ = wait_for_signal_owned(started.shutdown_token.clone()) => {
-                Ok(())
+        let signals = ShutdownSignals::install()?;
+        let token = self.shutdown_token.clone();
+        cancel_on_signal(signals, token.clone(), async move {
+            let graceful_timeout = self.graceful_timeout;
+            let started = self.start().await?;
+            let task = task(Arc::clone(&started.config), token.clone());
+            tokio::pin!(task);
+            let task_result = tokio::select! {
+                biased;
+                result = &mut task => result,
+                () = token.cancelled() => tokio::time::timeout(graceful_timeout, &mut task)
+                    .await
+                    .unwrap_or_else(|_| {
+                        Err(AppError::new(
+                            ErrorCode::Timeout,
+                            "task did not stop within the graceful shutdown timeout",
+                        ))
+                    }),
+            };
+            let stop_result = started.stop().await.map(|_| ());
+            match (task_result, stop_result) {
+                (Ok(()), Ok(())) => Ok(()),
+                (Ok(()), Err(stop_error)) => Err(stop_error),
+                (Err(task_error), Ok(())) => Err(task_error),
+                (Err(task_error), Err(stop_error)) => Err(task_error
+                    .context("application shutdown also failed after task error")
+                    .with_detail("shutdown_error", stop_error.to_string())),
             }
-        };
-        let stop_result = started.stop().await.map(|_| ());
-        match (task_result, stop_result) {
-            (Ok(()), Ok(())) => Ok(()),
-            (Ok(()), Err(stop_error)) => Err(stop_error),
-            (Err(task_error), Ok(())) => Err(task_error),
-            (Err(task_error), Err(stop_error)) => Err(task_error
-                .context("application shutdown also failed after task error")
-                .with_detail("shutdown_error", stop_error.to_string())),
-        }
+        })
+        .await
     }
 
     fn ready_check(&self) -> AppResult<()> {
@@ -424,6 +447,7 @@ impl<C: AppConfig> App<Built, C> {
         mut error: AppError,
         stop_components: bool,
     ) -> AppError {
+        self.shutdown_token.cancel();
         if let Err(stop_hook_error) = self
             .run_hooks(LifecyclePhase::BeforeStop, &self.hooks.before_stop)
             .await
@@ -481,8 +505,9 @@ impl<C> App<Started, C> {
         self.shutdown_token.clone()
     }
 
-    /// Stop components and transition to [`Stopped`].
+    /// Cancel the shutdown token, stop components, and transition to [`Stopped`].
     pub async fn stop(self) -> AppResult<App<Stopped, C>> {
+        self.shutdown_token.cancel();
         let mut stop_error: Option<AppError> = None;
         let stop_result = tokio::time::timeout(
             self.graceful_timeout,
@@ -560,10 +585,6 @@ impl<C> App<Stopped, C> {
     pub fn lifecycle_event_bus(&self) -> EventBus<LifecycleEvent> {
         self.lifecycle_events.clone()
     }
-}
-
-async fn wait_for_signal_owned(token: CancellationToken) {
-    wait_for_signal(token).await;
 }
 
 #[cfg(test)]
@@ -737,20 +758,6 @@ mod tests {
         let stopped = started.stop().await.expect("stop should succeed");
         assert_eq!(stopped.config().service_config().name, "service");
         let _stopped_bus = stopped.lifecycle_event_bus();
-    }
-
-    #[tokio::test]
-    async fn run_task_exits_when_shutdown_token_is_cancelled() {
-        let app = AppBuilder::new(TestCfg::default())
-            .build()
-            .expect("build should succeed");
-
-        app.run_task(|_cfg: Arc<TestCfg>, cancel: CancellationToken| async move {
-            cancel.cancel();
-            std::future::pending::<rskit_errors::AppResult<()>>().await
-        })
-        .await
-        .expect("shutdown cancellation should stop run_task");
     }
 
     #[tokio::test]

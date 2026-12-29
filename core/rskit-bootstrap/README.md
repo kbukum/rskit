@@ -7,7 +7,7 @@ Typestate `App<S,C>` builder, `Component` trait, ordered `Registry`, and `Health
 ## Features
 
 - Compile-time lifecycle ordering via typestate pattern
-- Reverse-order graceful shutdown
+- Graceful shutdown on `SIGINT`, `SIGTERM` (Unix), or the shutdown token: the token is cancelled, `run_task` waits up to the graceful timeout for the task, and components stop in reverse order
 - Cancellation via `tokio_util::sync::CancellationToken`
 - `HealthStatus` with three states: `Healthy`, `Degraded`, `Unhealthy`
 - `Component` trait for pluggable lifecycle-managed services
