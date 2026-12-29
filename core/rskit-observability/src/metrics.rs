@@ -161,7 +161,7 @@ pub fn init_metrics_with_protocol(
     })
 }
 
-/// Canonical metric names shared across the toolkit and sibling kits.
+/// Canonical metric names shared across the toolkit.
 pub mod metric_name {
     /// Total number of requests.
     pub const REQUEST_TOTAL: &str = "request.total";
@@ -177,7 +177,7 @@ pub mod metric_name {
     pub const ERROR_TOTAL: &str = "error.total";
 }
 
-/// Canonical metric attribute keys shared across the toolkit and sibling kits.
+/// Canonical metric attribute keys shared across the toolkit.
 pub mod metric_attr {
     /// Logical service name.
     pub const SERVICE: &str = "service";
@@ -222,7 +222,7 @@ pub struct OperationMetric {
 /// Canonical service observability instruments with shared metric names and attributes.
 ///
 /// Construct one from a [`MetricsHandle`] to record requests, operations, and errors under the
-/// cross-kit metric names in [`metric_name`] with the attribute keys in [`metric_attr`].
+/// canonical metric names in [`metric_name`] with the attribute keys in [`metric_attr`].
 pub struct Metrics {
     request_total: Counter<u64>,
     request_duration: Histogram<f64>,

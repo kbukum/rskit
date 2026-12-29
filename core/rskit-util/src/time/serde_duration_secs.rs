@@ -1,7 +1,7 @@
 //! Serde adapters for [`Duration`] values expressed in **whole seconds**, for use with
 //! `#[serde(with = ...)]`.
 //!
-//! This is the cross-kit wire vocabulary for coarse timeouts: sibling kits encode these fields as
+//! This is the wire vocabulary for coarse timeouts: these fields are encoded as
 //! a bare integer count of seconds (for example `request_timeout: 30`), so the adapter decodes an
 //! integer as seconds. As an ergonomic superset it also accepts a human-readable duration string
 //! (for example `"30s"`, `"500ms"`, `"1.5m"`) parsed by [`super::parse_duration`], letting rskit
@@ -21,7 +21,7 @@
 //!     request_timeout: Duration,
 //! }
 //!
-//! // Integer seconds (cross-kit wire form).
+//! // Integer seconds (wire form).
 //! let from_int: Config = serde_json::from_str(r#"{"request_timeout":30}"#).unwrap();
 //! assert_eq!(from_int.request_timeout, Duration::from_secs(30));
 //!

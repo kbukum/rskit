@@ -1,6 +1,6 @@
 # Naming and structure
 
-The single source of truth for **naming** and **file/module organization** of rskit source, capturing rules the engineering baseline already applies so they can be checked consistently. It is the companion to [`CONCERN-OWNERS.md`](CONCERN-OWNERS.md) (which owns *where a concern lives*) and [`TEST-LAYOUT.md`](TEST-LAYOUT.md) (which owns *where tests live*). The rules every change follows live in the [engineering standard](../.github/engineering.md); this doc owns the naming and organization detail, and is the Rust sibling of gokit's `docs/naming-and-structure.md`.
+The single source of truth for **naming** and **file/module organization** of rskit source, capturing rules the engineering baseline already applies so they can be checked consistently. It is the companion to [`CONCERN-OWNERS.md`](CONCERN-OWNERS.md) (which owns *where a concern lives*) and [`TEST-LAYOUT.md`](TEST-LAYOUT.md) (which owns *where tests live*). The rules every change follows live in the [engineering standard](../.github/engineering.md); this doc owns the naming and organization detail.
 
 ## Naming
 

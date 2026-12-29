@@ -79,7 +79,7 @@ rskit-media · rskit-media-audio · rskit-media-ffmpeg · rskit-media-image
 Runnable example applications.
 May depend on: any group.
 
-agent-demo · core-cli · media-demo
+agent-demo · core-cli · doc-examples · media-demo
 
 ## facade  (`make check-facade`)
 

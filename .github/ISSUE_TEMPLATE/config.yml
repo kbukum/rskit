@@ -7,6 +7,3 @@ contact_links:
   - name: Security vulnerability
     url: https://github.com/kbukum/rskit/security/advisories/new
     about: Report security issues privately via GitHub Security Advisories. Do NOT open a public issue.
-  - name: Sibling project — gokit (Go)
-    url: https://github.com/kbukum/gokit/issues
-    about: For issues specific to the Go sibling.

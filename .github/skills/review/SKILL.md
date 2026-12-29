@@ -5,7 +5,7 @@ description: "rskit: Review a diff, package, or tree for architecture, correctne
 
 # Review
 
-Review code and evidence, not the author's rationale. A plan sets scope; it never excuses a rule. Rules live in the [engineering standard](../../engineering.md).
+Review code and evidence, not the author's rationale. A plan sets scope; it never excuses a rule. Rules live in the [engineering standard](../../engineering.md); security-relevant changes also check the [security checklist](../../security-checklist.md).
 
 Review directly. Launch an independent reviewer only when the user asks, and reevaluate its findings against the source before acting. Reviews are read-only unless fixes are authorized. Never commit, amend, push, resolve threads, or post replies without authorization.
 

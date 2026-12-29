@@ -1,212 +1,70 @@
 # Contributing to rskit
 
-Thank you for your interest in contributing! This document explains how to get started, what we expect from contributors, and how the review process works.
-
----
-
-## Table of Contents
-
-- [Code of Conduct](#code-of-conduct)
-- [Getting Started](#getting-started)
-- [Prerequisites](#prerequisites)
-- [Development Setup](#development-setup)
-- [Making Changes](#making-changes)
-- [Testing](#testing)
-- [Quick Development Workflow](#quick-development-workflow)
-- [Commit Style](#commit-style)
-- [Pull Request Process](#pull-request-process)
-- [Adding a New Crate](#adding-a-new-crate)
-
----
-
-## Code of Conduct
-
-Be respectful, constructive, and patient. We follow the [Contributor Covenant v2.1](https://www.contributor-covenant.org/version/2/1/code_of_conduct/).
-
----
-
-## Getting Started
-
-1. [Fork](https://github.com/kbukum/rskit/fork) the repository.
-2. Clone your fork:
-
-   ```sh
-   git clone https://github.com/<your-username>/rskit.git
-   cd rskit
-   ```
-
-3. Set the upstream remote:
-
-   ```sh
-   git remote add upstream https://github.com/kbukum/rskit.git
-   ```
-
----
+By participating you agree to the [Code of Conduct](CODE_OF_CONDUCT.md). Report vulnerabilities privately as described in [SECURITY.md](SECURITY.md).
 
 ## Prerequisites
 
-- Install Rust via [rustup](https://rustup.rs/). The repo is pinned to a specific toolchain via `rust-toolchain.toml` — rustup will automatically download and use the correct version.
-- Install Python 3.11+ for repository automation, then run `make setup` to install or verify local Cargo tooling.
-- **Linux:** Install `mold` linker for faster builds: `sudo apt install mold`
-- **Linux:** `clang` is also required as the linker driver when using the documented `mold` setup.
-- **macOS:** No additional linker setup needed (uses platform default)
+- [rustup](https://rustup.rs/); `rust-toolchain.toml` pins the toolchain.
+- Python 3.11+ for repository automation.
+- [pre-commit](https://pre-commit.com/) 4+ for git hooks and repository checks.
+- Linux only: `clang` and `mold` (the configured linker).
 
----
+## Set up
 
-## Development Setup
-
-**Minimum Rust version:** declared by each workspace's `rust-version`. `rust-toolchain.toml` pins the development toolchain.
+Fork and clone the repository, then:
 
 ```sh
-# Install/verify the pinned toolchain, Python runtime, and local Cargo tools
-make setup
-
-# Build all split workspaces
+make setup   # toolchains, Cargo tools, Toven, lychee
+make hooks   # pre-commit and pre-push hooks
 make build
-
-# Run all tests
 make test
-
-# Lint (must be clean)
-make lint
-
-# Format check
-make fmt-check
 ```
 
-Optional but recommended:
-
-```sh
-# Try system/release tool setup as well
-scripts/setup.sh --system --release
-
-# Documentation
-make doc
-```
-
-If you use Cargo directly, pass the owning manifest because the repository intentionally has no root `Cargo.toml`:
+There is no root `Cargo.toml`. With Cargo directly, pass the owning manifest:
 
 ```sh
 cargo test --manifest-path core/Cargo.toml -p rskit-errors
 cargo test --manifest-path contrib/Cargo.toml -p rskit-storage-s3
-cargo test --manifest-path examples/Cargo.toml --workspace
 ```
 
----
+## Make a change
 
-## Making Changes
+1. Branch from `main`.
+2. Follow the [engineering standard](.github/engineering.md): test first, fix the root cause, and update every caller, even when a public API changes. Keep unrelated clean-up out.
+3. Open an issue first for a large or breaking API change.
+4. Add an entry under `## [Unreleased]` in the [CHANGELOG](CHANGELOG.md).
 
-1. Create a feature branch from `main`:
-
-   ```sh
-   git checkout -b feat/my-feature
-   ```
-
-2. Follow the [engineering standard](.github/engineering.md). rskit is pre-1.0: fix the root cause, even when that changes a public API, and update every caller in the same change. Keep unrelated clean-up out of the PR.
-
-3. Open an issue first for a large or breaking API change so the design can be discussed.
-
-4. Update `CHANGELOG.md` under `## [Unreleased]` with a brief description of what you added, changed, or fixed.
-
----
-
-## Testing
-
-### Quick Development Workflow
-
-For rapid iteration:
-
-```bash
-make help                     # see available targets
-make check-fast               # format + lint + build only (~30s)
-make test                     # parallel tests via nextest
-make check-transport          # lint + test one module group (see toven groups)
-make test-affected            # test only crates changed vs main
-make test-doc                 # run doctests separately
-make check                    # full validation before PR
-```
-
-For CI-like local testing:
-
-```bash
-make test PROFILE=ci          # with CI profile (retries, no fail-fast)
-```
-
-Test rules live in the [engineering standard](.github/engineering.md#tests), and test placement lives in [test layout](docs/TEST-LAYOUT.md). Env-var tests hold a shared lock; see `ENV_LOCK` in `core/rskit-config/tests/integration.rs`.
-
-Run the full suite before submitting:
+## Validate
 
 ```sh
-make check
+make help              # targets and selectors
+make test C=<crate>    # one crate
+make test-affected     # crates changed against main, and their dependents
+make check-transport   # one module group (`toven groups`)
+make lint-repo         # Markdown, links, workflows, scripts, secrets
+make check             # everything, before a pull request
 ```
 
----
+The commit hook runs fast checks and a secret scan; the push hook runs lint and affected tests. Fix failures rather than bypassing hooks.
 
-## Commit Style
+## Commit style
 
-We follow [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/):
-
-```text
-<type>(<scope>): <short summary>
-
-[optional body]
-
-[optional footer(s)]
-```
-
-Types: `feat`, `fix`, `docs`, `style`, `refactor`, `test`, `chore`, `ci`.
-
-Scope is the crate short name, e.g. `errors`, `resilience`, `worker`.
-
-Examples:
+[Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/): `<type>(<scope>): <summary>`, where type is `feat`, `fix`, `docs`, `style`, `refactor`, `test`, `build`, `chore`, or `ci`, and scope is the crate short name.
 
 ```text
 feat(resilience): add sliding-window rate limiter variant
 fix(stream): prevent debounce from emitting stale item on cancel
-docs(worker): document EventKind variants
-chore(ci): pin cargo-deny to 0.16
 ```
 
----
+## Pull requests
 
-## Pull Request Process
+Open a pull request against `main` and fill in the template. `CI Status` must pass. Avoid force-pushing after review starts.
 
-1. Push your branch and open a PR against `main`.
-2. Fill in the PR template completely.
-3. Ensure CI passes (format, clippy `-D warnings`, tests, docs, dependency policy).
-4. Request a review from a maintainer.
-5. Address review comments in follow-up commits (do not force-push after review has started unless asked).
-6. A maintainer will squash-merge once approved.
+## Add a crate
 
----
+1. Create `core/rskit-<name>/` or `contrib/<domain>/<name>/` with `cargo new --lib`, and add it to the workspace members (contrib uses `contrib/<domain>/*` patterns).
+2. Give it its own `version`, inherit the other workspace metadata, add `[lints] workspace = true`, and add shared dependencies to the workspace manifest.
+3. Add it to its layer's `modules` in [`toven.toml`](toven.toml) `[groups.*]` and run `toven run module-index`.
+4. Wire it into the `rskit-suite` facade when it belongs there, and document it in [`docs/PACKAGES.md`](docs/PACKAGES.md).
 
-## Adding a New Crate
-
-1. Create foundation crates under `core/rskit-<name>/` with `cargo new --lib`, or adapter crates under `contrib/<domain>/<name>/`.
-2. Add foundation crates to `core/Cargo.toml` or adapter crates to the matching `contrib/<domain>/*` workspace pattern in `contrib/Cargo.toml`.
-3. Give the crate its own `version` (seeded from the current alpha, e.g. `version = "0.1.0-alpha.1"`), inherit the remaining workspace metadata (`edition.workspace = true`, etc.) and lints (`[lints] workspace = true`), and add shared dependencies through the owning workspace manifest.
-4. Add the crate to its layer's `modules` list in [`toven.toml`](toven.toml) `[groups.*]`, then regenerate [`docs/MODULE-INDEX.md`](docs/MODULE-INDEX.md) with `toven run module-index`.
-5. Wire it into the `rskit-suite` facade when it should be reachable from there.
-6. Add or update package documentation in `docs/PACKAGES.md` and facade feature documentation when applicable.
-7. Open a tracking issue describing the API surface before implementing, so the design can be discussed early.
-
-Version bumps and release preparation are maintainer-only work. Contributors should add `CHANGELOG.md` entries under `[Unreleased]`; maintainers follow [`docs/VERSIONING.md`](docs/VERSIONING.md) and [`docs/RELEASING.md`](docs/RELEASING.md) when cutting a release.
-
----
-
-## Related Documents
-
-- [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) — Contributor Covenant v2.1
-- [SECURITY.md](SECURITY.md) — vulnerability disclosure & supply-chain
-- [GOVERNANCE.md](GOVERNANCE.md) — roles, decision making, sibling-parity contract
-- [MAINTAINERS.md](MAINTAINERS.md) — current maintainers & areas
-- [CHANGELOG.md](CHANGELOG.md) — release history
-- [docs/RELEASING.md](docs/RELEASING.md) — release process
-- [docs/VERSIONING.md](docs/VERSIONING.md) — versioning rules
-- [docs/policy/SEMVER.md](docs/policy/SEMVER.md) · [docs/policy/DEPRECATION.md](docs/policy/DEPRECATION.md)
-- [docs/adr/](docs/adr/) — Architecture Decision Records
-- [.github/engineering.md](.github/engineering.md) — rules every change follows
-
-### Sibling-parity reminder
-
-rskit and [gokit](https://github.com/kbukum/gokit) share concepts and wire contracts (`AppError` codes, `Component`, `Provider`, lifecycle hooks), not internal shapes. When you change a shared contract here, open a tracking issue in gokit. See [sibling-parity](.github/skills/sibling-parity/SKILL.md).
+Version bumps and releases are maintainer work; see [versioning](docs/VERSIONING.md) and [releasing](docs/RELEASING.md).

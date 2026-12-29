@@ -57,7 +57,7 @@ fn is_release_reflects_version() {
 #[test]
 fn is_release_is_independent_of_dirty_state() {
     // Release status is derived solely from the version string; working-tree
-    // dirtiness is reported separately via `is_dirty` (cross-kit contract).
+    // dirtiness is reported separately via `is_dirty` (wire contract).
     let dirty_release = VersionInfo {
         version: "1.2.3".to_string(),
         git_commit: "abcdef1234567890".to_string(),

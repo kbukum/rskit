@@ -17,7 +17,7 @@ This is the documentation hub for developers using or contributing to rskit. The
 | Topic | Read |
 |---|---|
 | Facade features and crate selection | [Package catalog](PACKAGES.md) |
-| Architecture and sibling parity | [Design notes](DESIGN.md) |
+| Architecture | [Design notes](DESIGN.md) |
 | Consumer classes and foundation guarantees | [Consumer classes](CONSUMER-CLASSES.md) |
 | Security model and production defaults | [Security model](security-model.md) |
 | Per-crate API details | Crate READMEs under [`core/`](../core/) and [`contrib/`](../contrib/) |
@@ -33,7 +33,6 @@ This is the documentation hub for developers using or contributing to rskit. The
 | Workspace and crate ownership | [Package catalog](PACKAGES.md) |
 | Layering decision | [ADR 0001](adr/0001-layered-crate-architecture.md) |
 | Architecture Decision Records | [ADR index](adr/) |
-| Branch protection expectations | [Branch protection](branch-protection.md) |
 
 ## Release, policy, and governance
 

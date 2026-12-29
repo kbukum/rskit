@@ -3,51 +3,13 @@ name: commit
 description: "rskit: Commit the authorized staged change with a concise Conventional Commit message; only when asked."
 ---
 
-# Committing with a clean, developer-friendly message
+# Commit
 
-A commit message tells the next developer *what changed and why*, in as few words as it takes. This skill keeps rskit's history tidy: one focused change per commit, a message that reads like a maintainer wrote it, and **nothing extra** — no trailers, no attributions, no process log.
+Commit only when asked.
 
-## 1. Know what you're committing
+1. Check `git status --short` and `git diff --cached`. Stage deliberately; one coherent change per commit; no secrets, generated output, or `tmp/`.
+2. Write a [Conventional Commit](../../../CONTRIBUTING.md#commit-style) subject under about 72 characters that states the change as it stands. Add a body only when the reason is not obvious.
+3. Leave out plan, step, and session narration. Add trailers only when the requester asks for them.
+4. Let the hooks run; fix failures instead of bypassing them. Do not amend or rewrite pushed history.
 
-```bash
-git status --short          # what's staged vs. unstaged
-git diff --cached           # the exact change going in
-```
-
-- Stage deliberately (`git add <paths>`); don't sweep in unrelated edits. If the working tree mixes concerns, make **separate commits**, one coherent change each.
-- Don't commit generated junk, secrets, or `tmp/` scratch.
-
-## 2. Write the message
-
-rskit uses **Conventional Commits** with the types in [CONTRIBUTING](../../../CONTRIBUTING.md#commit-style). A single compact subject line, imperative mood, describing the change **as it now stands**:
-
-```text
-feat(storage): add S3 multipart upload
-fix(process): reject shell metacharacters in argv
-refactor(di): typed cycle detection
-docs: fix typos across skill docs
-```
-
-- **Subject only** for small changes; keep it under ~72 chars. Add a short body (blank line, then wrapped prose) **only** when the *why* isn't obvious from the subject.
-- Pick the crate/scope that matches the surrounding history; don't force a scope that isn't real.
-- Describe the current change, not the journey: no "previously we…", no "as requested in review", no bug-and-fix retelling.
-
-**Never include:**
-
-- a `Co-authored-by:` trailer or any other trailer/attribution,
-- plan / batch / step / PR / issue numbers as scaffolding,
-- tool, agent, or session references.
-
-## 3. Commit
-
-```bash
-git commit -m "feat(storage): add S3 multipart upload"
-```
-
-Use a message file for a subject + body:
-
-```bash
-git commit -F <path-to-message>
-```
-
-Do **not** amend or rewrite already-pushed history, and do **not** run destructive git commands on uncommitted work. Commit, amend, and push only when explicitly authorized.
+Done when the commit holds only the intended change and hooks pass.

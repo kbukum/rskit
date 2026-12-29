@@ -56,7 +56,7 @@ impl Engine {
             }
         }
 
-        // 2. RBAC role grants are checked before ABAC allow policies (cross-kit canonical order).
+        // 2. RBAC role grants are checked before ABAC allow policies.
         if self.role_allows(request, &request.subject.roles, &mut HashSet::new()) {
             return Decision {
                 allowed: true,

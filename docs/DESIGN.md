@@ -1,6 +1,6 @@
 # rskit Design Decisions
 
-Why rskit looks the way it does, how its layers fit together, and how it differs from its sibling [gokit](https://github.com/kbukum/gokit) (Go). The rules every change follows live in the [engineering standard](../.github/engineering.md).
+Why rskit looks the way it does and how its layers fit together. The rules every change follows live in the [engineering standard](../.github/engineering.md).
 
 ## Core decisions
 
@@ -16,21 +16,6 @@ Why rskit looks the way it does, how its layers fit together, and how it differs
 | `rskit-di` Arc-based DI | Opt-in, lightweight; Rust's type system reduces the need |
 | `JoinSet` + `Semaphore` for worker pool | Idiomatic Tokio, panic detection via `JoinError`, zero boilerplate |
 | mpsc → broadcast relay in pool | Allows `T: Clone` without `T: Sync`, scales to N subscribers |
-
-## How rskit differs from gokit
-
-rskit shares gokit's concepts and lifecycle model. Where Go and Rust idioms differ, rskit follows Rust. Wire contracts stay aligned; see [sibling-parity](../.github/skills/sibling-parity/SKILL.md).
-
-| gokit (Go) | rskit (Rust) | Why |
-|---|---|---|
-| `ErrorCode` as string constants | `ErrorCode` enum | Exhaustive match, compile-time safety |
-| Custom `Middleware[I,O]` chain | `tower::Layer` | Industry standard |
-| Custom pull-based `Iterator[T]` | `futures::Stream` extension | Native async |
-| Custom token bucket | `governor` | Production-grade, testable |
-| `sync.Mutex` in CB | `parking_lot::Mutex` | Non-poisoning |
-| `context.Context` cancellation | `CancellationToken` | Rust-idiomatic |
-| Goroutine-per-worker pool | `JoinSet` pool | Idiomatic Tokio |
-| Implicit DI via `bootstrap` | `rskit-di` container, opt-in | Lightweight `Arc`-based |
 
 See [`adr/`](adr/) for full Architecture Decision Records, and [`adr/0001-layered-crate-architecture.md`](adr/0001-layered-crate-architecture.md) for the layering rationale.
 

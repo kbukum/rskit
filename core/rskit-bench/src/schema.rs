@@ -1,14 +1,12 @@
 //! Schema version constants for bench result serialization.
 //!
-//! This is a shared cross-kit contract: gokit and rskit emit byte-compatible result JSON on the
-//! identity/version and metric `direction` fields. Keep [`SCHEMA_VERSION`] and [`SCHEMA_URL`] in
-//! lockstep with gokit's `bench/schema.go` — a change here without the matching gokit change
-//! breaks cross-language comparison of results.
+//! Result JSON is a public wire contract: consumers compare runs by the identity, version, and
+//! metric `direction` fields, so any change to them needs a new [`SCHEMA_VERSION`].
 
-/// Schema version for `BenchRunResult` JSON format. Shared with gokit's `bench.SchemaVersion`.
+/// Schema version for `BenchRunResult` JSON format.
 pub const SCHEMA_VERSION: &str = "1.0";
 
-/// Schema URL for JSON validation. Shared cross-kit namespace with gokit's `bench.SchemaURL`.
+/// Schema URL for JSON validation; an identifier, not a fetch target.
 pub const SCHEMA_URL: &str = "https://gokit.dev/bench/v1/schema.json";
 
 /// Returns the schema version (for serde defaults).

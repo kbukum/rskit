@@ -10,8 +10,6 @@
 
 > **Status — pre-1.0 alpha.** APIs may still change between releases. Crates are versioned independently per crate. Breaking changes are allowed before `1.0`, documented in [`CHANGELOG.md`](CHANGELOG.md), and governed by [`docs/policy/SEMVER.md`](docs/policy/SEMVER.md). MSRV bumps are minor version changes during `0.x`.
 >
-> **Sibling project.** [**gokit**](https://github.com/kbukum/gokit) (Go) · rskit (Rust, this repo). Public abstractions (`AppError`, `Component`, `Provider`, `Pipeline`, lifecycle hooks) are evaluated for parity across both.
->
 > **Tooling requirements.** Rust uses the pinned workspace toolchain/MSRV, and repository automation is invoked through `scripts/rskit_tool.py`, which requires Python 3.11+.
 
 Run `make setup` to install or verify the local Rust/Python tooling used by the Make targets. Use `scripts/setup.sh --system --release` when you also want it to try system/release tool setup.
@@ -42,7 +40,6 @@ Crates are organized into layered groups, declared in `toven.toml` `[groups.*]`.
 - **Compile-time lifecycle safety** — typestate `App<S, C>` makes invalid lifecycle transitions impossible to write.
 - **Production resilience** — `governor` rate limiter, circuit breaker, retry with backoff + jitter, bulkhead — all available as `tower::Layer`.
 - **Typed errors** — `ErrorCode` enum (exhaustive match), RFC 9457 problem details, and lightweight HTTP status metadata; gRPC mapping lives in `rskit-grpc`.
-- **Sibling parity** — shares concepts and wire contracts with [gokit](https://github.com/kbukum/gokit) (Go) while staying idiomatic Rust. See [`docs/DESIGN.md`](docs/DESIGN.md) for cross-language design notes.
 
 ## Install
 
@@ -73,8 +70,24 @@ Requires **Rust 1.97+** (declared by workspace `rust-version`). The pinned devel
 
 ## Quickstart
 
-```rust
+```rust,no_run
+use rskit::config::{AppConfig, ServiceConfig};
 use rskit::{AppBuilder, AppResult};
+
+// Also depend on `validator = { version = "0.21", features = ["derive"] }`.
+#[derive(Default, serde::Deserialize, validator::Validate)]
+struct MyConfig {
+    #[serde(default)]
+    service: ServiceConfig,
+}
+
+impl AppConfig for MyConfig {
+    fn apply_defaults(&mut self) {}
+
+    fn service_config(&self) -> &ServiceConfig {
+        &self.service
+    }
+}
 
 #[tokio::main]
 async fn main() -> AppResult<()> {
@@ -106,7 +119,7 @@ Start with the [`developer documentation hub`](docs/README.md) if you are not su
 | Developer docs hub | [`docs/README.md`](docs/README.md) |
 | All crates | [`docs/PACKAGES.md`](docs/PACKAGES.md) |
 | Usage examples | [`docs/EXAMPLES.md`](docs/EXAMPLES.md) |
-| Design decisions & gokit comparison | [`docs/DESIGN.md`](docs/DESIGN.md) |
+| Design decisions | [`docs/DESIGN.md`](docs/DESIGN.md) |
 | Security model | [`docs/security-model.md`](docs/security-model.md) |
 | Architecture decisions | [`docs/adr/`](docs/adr/) |
 | Versioning & releases | [`docs/VERSIONING.md`](docs/VERSIONING.md) · [`docs/RELEASING.md`](docs/RELEASING.md) |

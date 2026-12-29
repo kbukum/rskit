@@ -113,9 +113,3 @@ let rendered = template.render_with(|token| match token {
 assert_eq!(rendered, "hello rskit");
 # Ok::<(), rskit_util::template::TemplateError>(())
 ```
-
-## Cross-kit alignment
-
-This crate aligns in concept with the utility modules in:
-
-- **gokit** — `github.com/kbukum/gokit/util`

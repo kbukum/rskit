@@ -692,8 +692,8 @@ fn golden_json_report() {
 
 #[test]
 fn emitted_result_carries_the_agreed_cross_kit_schema_contract() {
-    // The bench result JSON is a shared gokit/rskit contract: the version, schema URL, and the
-    // metric optimization-sense field must match byte-for-byte across kits, so this asserts the
+    // The bench result JSON is a wire contract: the version, schema URL, and the
+    // metric optimization-sense field must stay byte-for-byte stable, so this asserts the
     // exact emitted values and fails if the contract drifts.
     let result = sample_run_result();
     let mut buf = Cursor::new(Vec::new());
@@ -709,7 +709,7 @@ fn emitted_result_carries_the_agreed_cross_kit_schema_contract() {
     let metric = &json["metrics"][0];
     assert_eq!(
         metric["direction"], "higher_is_better",
-        "metrics carry the snake_case direction enum shared with gokit"
+        "metrics carry the snake_case direction enum"
     );
     let raw = serde_json::to_string(&json).unwrap();
     assert!(

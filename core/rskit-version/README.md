@@ -57,12 +57,6 @@ The `build.rs` script runs at compile time to capture:
 | `package_semver()` | Returns the package version parsed as SemVer |
 | `semver` | SemVer parsing and requirement helpers backed by the `semver` crate |
 
-## Cross-Kit Consistency
-
-This crate aligns in concept with:
-
-- **gokit** — `version.VersionInfo` / `version.GetVersionInfo()`
-
 ---
 
 [⬅ Back to main README](../../README.md)

@@ -68,7 +68,7 @@ fn seal(mounted_key: &[u8]) -> Result<String, Box<dyn std::error::Error>> {
 base64(version[1] || algorithm[1] || salt[16] || nonce[12] || ciphertext)
 ```
 
-The version records the derivation: 1 for a passphrase, 2 for key material. An encryptor opens only its own version, so a passphrase never opens key-material ciphertext or the reverse. The header is authenticated as AEAD associated data, so tampering with it fails decryption. gokit's `encryption` package produces the same envelopes; both kits test the same vectors.
+The version records the derivation: 1 for a passphrase, 2 for key material. An encryptor opens only its own version, so a passphrase never opens key-material ciphertext or the reverse. The header is authenticated as AEAD associated data, so tampering with it fails decryption. Fixed test vectors pin the envelope format.
 
 ## Error Handling
 

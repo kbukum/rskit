@@ -69,7 +69,7 @@ impl<P: Provider + Clone> Registry<P> {
     /// Returns the provider from the highest-priority (lowest `priority` value) binding that
     /// matches the tier and is currently [available](Provider::is_available).
     ///
-    /// Errors distinguish absence from unavailability, matching the cross-kit provider contract:
+    /// Errors distinguish absence from unavailability, per the provider contract:
     /// a [`NotFound`](ErrorCode::NotFound) when no binding serves the operation for the tier, and a
     /// retryable [`ServiceUnavailable`](ErrorCode::ServiceUnavailable) when tier-eligible bindings
     /// exist but every one currently reports [unavailable](Provider::is_available).

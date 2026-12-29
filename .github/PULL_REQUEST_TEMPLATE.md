@@ -55,13 +55,6 @@ $ make test C=rskit-<name>
 
 <!-- If this is a breaking change, describe the impact and migration path -->
 
-## Sibling Parity
-
-<!-- rskit and gokit share concepts and wire contracts, not internal shapes. If this change touches a shared contract (error codes, Component lifecycle, Provider, Pipeline, wire formats), confirm parity or link the sibling issue. -->
-
-- [ ] Sibling-parity not required (internal change)
-- [ ] Sibling-parity tracked: gokit#___
-
 ## Checklist
 
 <!-- Rules: .github/engineering.md. See its Definition of Done. -->

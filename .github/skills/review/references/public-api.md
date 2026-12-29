@@ -12,7 +12,7 @@ Rules: [public API and stability](../../../engineering.md#public-api-and-stabili
 - **Growth.** `#[non_exhaustive]` on enums and structs that may grow. Builders or parameter structs for related or same-typed inputs. `#[must_use]` on `with_*` builders.
 - **Versioning.** Breaking changes listed under `Changed` with a **Breaking** prefix. Callers updated in the same change; no compatibility shims.
 - **Consumer experience.** A first-time user can adopt the crate alone with good defaults and a clear error when misconfigured.
-- **Parity.** Shared wire contracts stay aligned with gokit; internal shapes follow Rust idioms.
+- **Wire contracts.** Serialized shapes and stable strings are unchanged, or the change is recorded as breaking and the golden fixtures updated.
 
 ## Severity
 

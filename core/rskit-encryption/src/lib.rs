@@ -10,7 +10,7 @@
 //! instead. Each encryption uses a random 16-byte salt.
 //!
 //! Ciphertext format: `base64(version[1] || algorithm[1] || salt[16] || nonce[12] || ciphertext)`,
-//! where version 1 marks a passphrase and version 2 key material. The format matches gokit.
+//! where version 1 marks a passphrase and version 2 key material. Test vectors pin the format.
 //!
 //! # Examples
 //!

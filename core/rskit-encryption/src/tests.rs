@@ -46,7 +46,7 @@ fn malformed_versioned_envelopes_are_rejected() {
     assert_eq!(err.code(), rskit_errors::ErrorCode::InvalidFormat);
 }
 
-// Shared with gokit's encryption/keymaterial_test.go: key = 0x00..0x1f, salt = 0x20..0x2f,
+// Fixed envelope vectors: key = 0x00..0x1f, salt = 0x20..0x2f,
 // nonce = 0x30..0x3b, plaintext "kit key material", no caller binding.
 const KAT_PLAINTEXT: &[u8] = b"kit key material";
 const KAT_VECTORS: [(Algorithm, &str); 2] = [

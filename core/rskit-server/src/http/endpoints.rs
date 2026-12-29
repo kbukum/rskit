@@ -9,7 +9,7 @@
 //! `/info` and `/metrics` are language-idiomatic rather than wire-identical: `/info` reports Rust
 //! build metadata (`rust_version`, integer `uptime_seconds`) and `/metrics` returns a minimal
 //! runtime snapshot. Detailed telemetry is exported via OTLP by `rskit-observability`; these two
-//! endpoints are pinned by regression golden fixtures, not the cross-kit parity set.
+//! endpoints are pinned by regression golden fixtures.
 
 use std::sync::Arc;
 use std::time::Instant;

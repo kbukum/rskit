@@ -413,7 +413,7 @@ mod tests {
     fn broker_config_deserializes_millisecond_duration_fields() {
         // rskit's broker-neutral config expresses retry counts and durations as plain
         // millisecond integers, consistent with the rest of the messaging layer. This is
-        // rskit's own contract, not a cross-kit shared wire shape, so no parity is implied.
+        // rskit's own contract.
         let json = r#"{
             "retries": 5,
             "retry_backoff": 250,
