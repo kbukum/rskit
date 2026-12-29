@@ -34,30 +34,28 @@ impl DiscoveryRegistry {
         registry.register(
             "static",
             Box::new(|config| {
-                let mem = Arc::new(crate::memory::InMemoryDiscovery::new());
-                for ep in &config.static_endpoints {
-                    let inst = crate::instance::ServiceInstance {
-                        id: format!("{}-{}:{}", ep.name, ep.address, ep.port),
-                        name: ep.name.clone(),
-                        address: ep.address.clone(),
-                        port: ep.port,
-                        protocol: ep.protocol.clone(),
-                        health: if ep.healthy {
-                            crate::instance::HealthState::Healthy
-                        } else {
-                            crate::instance::HealthState::Unhealthy
-                        },
-                        weight: ep.weight,
-                        tags: ep.tags.clone(),
-                        metadata: ep.metadata.clone(),
-                        last_seen: None,
-                    };
-                    tokio::task::block_in_place(|| {
-                        tokio::runtime::Handle::current().block_on(mem.add(&ep.name, inst))
-                    });
-                }
-                let arc: Arc<crate::memory::InMemoryDiscovery> = mem;
-                Ok((arc.clone(), arc))
+                let instances =
+                    config
+                        .static_endpoints
+                        .iter()
+                        .map(|ep| crate::instance::ServiceInstance {
+                            id: format!("{}-{}:{}", ep.name, ep.address, ep.port),
+                            name: ep.name.clone(),
+                            address: ep.address.clone(),
+                            port: ep.port,
+                            protocol: ep.protocol.clone(),
+                            health: if ep.healthy {
+                                crate::instance::HealthState::Healthy
+                            } else {
+                                crate::instance::HealthState::Unhealthy
+                            },
+                            weight: ep.weight,
+                            tags: ep.tags.clone(),
+                            metadata: ep.metadata.clone(),
+                            last_seen: None,
+                        });
+                let mem = Arc::new(crate::memory::InMemoryDiscovery::with_instances(instances));
+                Ok((mem.clone(), mem))
             }),
         );
 
@@ -122,7 +120,8 @@ mod tests {
         assert!(result.is_ok());
     }
 
-    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    // The default current-thread runtime: creation must not block on async work.
+    #[tokio::test]
     async fn static_provider_registers_configured_endpoints() {
         let registry = DiscoveryRegistry::builtins();
         let cfg = DiscoveryConfig {
