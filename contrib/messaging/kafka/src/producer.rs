@@ -99,8 +99,13 @@ impl MessageProducer<Vec<u8>> for KafkaProducer {
     }
 
     async fn flush(&self, timeout: Duration) -> AppResult<()> {
-        self.producer
-            .flush(timeout)
+        let producer = self.producer.clone();
+        // librdkafka's flush blocks its thread until delivery or the timeout.
+        tokio::task::spawn_blocking(move || producer.flush(timeout))
+            .await
+            .map_err(|error| {
+                AppError::new(ErrorCode::Internal, "Kafka flush task failed").with_cause(error)
+            })?
             .map_err(|error| kafka_flush_error(&error))
     }
 }
