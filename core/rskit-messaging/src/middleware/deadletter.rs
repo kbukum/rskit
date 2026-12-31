@@ -1,12 +1,13 @@
 //! Dead-letter queue middleware for failed messages.
 
 use std::collections::HashMap;
+use std::fmt;
 use std::sync::Arc;
 
 use async_trait::async_trait;
 use jiff::Timestamp;
 use rskit_errors::AppResult;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::handler::{HandlerMiddleware, MessageHandler};
 use crate::message::Message;
@@ -42,7 +43,9 @@ impl Default for DeadLetterConfig {
 }
 
 /// Canonical envelope written to DLQ topics.
-#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+///
+/// The serialized form carries the original payload so failed messages can be replayed, so a DLQ topic needs the same access controls as its source topic. `Debug` omits the payload.
+#[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct DeadLetterEnvelope<T> {
     /// Original source topic.
     pub original_topic: String,
@@ -54,12 +57,23 @@ pub struct DeadLetterEnvelope<T> {
     pub timestamp: Timestamp,
     /// Redacted message headers/metadata.
     pub headers: HashMap<String, String>,
-    /// Original payload for typed in-process use. Serialized DLQ envelopes omit this field
-    /// so JSON adapters do not leak raw failed-message contents.
-    #[serde(skip)]
+    /// Original payload, unredacted.
     pub payload: T,
-    /// Redacted string summary for logs, JSON adapters, and non-text payloads.
+    /// Redacted, bounded summary that is safe to log.
     pub payload_summary: String,
+}
+
+impl<T> fmt::Debug for DeadLetterEnvelope<T> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("DeadLetterEnvelope")
+            .field("original_topic", &self.original_topic)
+            .field("error", &self.error)
+            .field("retry_count", &self.retry_count)
+            .field("timestamp", &self.timestamp)
+            .field("headers", &self.headers)
+            .field("payload_summary", &self.payload_summary)
+            .finish_non_exhaustive()
+    }
 }
 
 /// Payload types that can provide a safe dead-letter summary without requiring text display.
@@ -340,6 +354,25 @@ mod tests {
         assert_eq!(envelope.payload_summary, REDACTED);
         assert_eq!(envelope.headers["authorization"], REDACTED);
         assert_eq!(envelope.headers["trace-id"], "abc");
+    }
+
+    #[test]
+    fn serialized_envelope_keeps_the_payload_for_replay_but_debug_hides_it() {
+        let envelope = DeadLetterEnvelope {
+            original_topic: "orders".to_string(),
+            error: "INTERNAL_ERROR: boom".to_string(),
+            retry_count: 1,
+            timestamp: Timestamp::UNIX_EPOCH,
+            headers: HashMap::new(),
+            payload: "password=hunter2".to_string(),
+            payload_summary: REDACTED.to_string(),
+        };
+
+        let wire = serde_json::to_string(&envelope).unwrap();
+        let replayed: DeadLetterEnvelope<String> = serde_json::from_str(&wire).unwrap();
+
+        assert_eq!(replayed, envelope);
+        assert!(!format!("{envelope:?}").contains("hunter2"));
     }
 
     #[tokio::test]

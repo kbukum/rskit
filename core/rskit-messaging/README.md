@@ -11,7 +11,7 @@ Message broker abstractions with an in-memory default plus opt-in Kafka, NATS, a
 - `InMemoryBroker<T>` for tests with bounded message history.
 - `MessagingRegistry<T>` for explicit, injected adapter selection.
 - Broker-neutral `BrokerConfig` for adapter/name/enabled, delivery, commit, retry, max-in-flight, topics/subscriptions, consumer group, timeout, and DLQ policy.
-- Canonical DLQ middleware envelope fields: `original_topic`, `error`, `retry_count`, `timestamp`, `headers`, `payload` plus a redacted `payload_summary` for typed Rust payloads.
+- Canonical DLQ middleware envelope fields: `original_topic`, `error`, `retry_count`, `timestamp`, `headers`, `payload` plus a redacted `payload_summary` for typed Rust payloads. The serialized envelope keeps the raw payload for replay, so protect DLQ topics like their source topics; `Debug` omits it.
 - Opt-in adapter crates: `rskit-messaging-kafka`, `rskit-messaging-nats`, and `rskit-messaging-rabbitmq`.
 
 ## Configuration and adapters
