@@ -10,4 +10,5 @@ pub use event::AgentEvent;
 pub use limit::AgentLimitError;
 pub use result::AgentResult;
 pub use stop_reason::StopReason;
+pub(crate) use strategy::window_start;
 pub use strategy::{ContextStrategy, FailStrategy, TruncateStrategy};

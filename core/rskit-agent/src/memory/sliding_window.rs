@@ -5,11 +5,13 @@ use rskit_errors::{AppError, ErrorCode};
 use rskit_llm::types::Message;
 
 use super::Memory;
+use crate::types::window_start;
 
 // ── SlidingWindowMemory ─────────────────────────────────────────────────────
 
-/// Wraps any [`Memory`]
-/// and limits the stored history to the last `max_messages` non-system entries (always preserving a leading system message in addition to that limit).
+/// Wraps any [`Memory`] and bounds the stored history.
+///
+/// Keeps the last `max_messages` non-system entries, always preserving a leading system message in addition to that limit. Tool results whose call falls outside the window are dropped with it.
 pub struct SlidingWindowMemory {
     inner: Arc<dyn Memory>,
     max_messages: usize,
@@ -47,8 +49,7 @@ impl SlidingWindowMemory {
         }
 
         let non_system = if has_system { &messages[1..] } else { messages };
-        let start = non_system.len().saturating_sub(self.max_messages);
-        result.extend_from_slice(&non_system[start..]);
+        result.extend_from_slice(&non_system[window_start(non_system, self.max_messages)..]);
 
         result
     }

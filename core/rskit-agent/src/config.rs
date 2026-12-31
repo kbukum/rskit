@@ -25,8 +25,6 @@ pub struct AgentConfig {
     pub wall_clock: Duration,
     /// Maximum logical tool calls. Retries count as one logical call.
     pub max_tool_calls: u32,
-    /// Maximum concurrently scheduled tool calls.
-    pub tool_concurrency: usize,
     /// Per-tool call timeout.
     pub tool_timeout: Duration,
     /// Optional resilience policy applied to tool executions.
@@ -60,7 +58,6 @@ impl Default for AgentConfig {
             max_tokens: 100_000,
             wall_clock: Duration::from_mins(1),
             max_tool_calls: 50,
-            tool_concurrency: 4,
             tool_timeout: Duration::from_secs(30),
             policy: None,
             context_strategy: None,

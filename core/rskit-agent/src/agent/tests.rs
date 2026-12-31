@@ -118,7 +118,6 @@ async fn test_agent_simple_completion() {
             max_tokens: 100_000,
             wall_clock: Duration::from_mins(1),
             max_tool_calls: 50,
-            tool_concurrency: 4,
             tool_timeout: Duration::from_secs(30),
             policy: None,
             context_strategy: None,
@@ -169,7 +168,6 @@ async fn test_agent_max_turns() {
             max_tokens: 100_000,
             wall_clock: Duration::from_mins(1),
             max_tool_calls: 50,
-            tool_concurrency: 4,
             tool_timeout: Duration::from_secs(30),
             policy: None,
             context_strategy: None,
@@ -276,7 +274,6 @@ async fn test_agent_with_tool() {
             max_tokens: 100_000,
             wall_clock: Duration::from_mins(1),
             max_tool_calls: 50,
-            tool_concurrency: 4,
             tool_timeout: Duration::from_secs(30),
             policy: Some(
                 Policy::new().with_retry(
@@ -334,7 +331,6 @@ async fn test_agent_max_budget() {
             max_tokens: 80, // Budget of 80 tokens total
             wall_clock: Duration::from_mins(1),
             max_tool_calls: 50,
-            tool_concurrency: 4,
             tool_timeout: Duration::from_secs(30),
             policy: None,
             context_strategy: None,
@@ -374,7 +370,6 @@ async fn max_budget_stops_after_final_response_without_tool_calls() {
             max_tokens: 80,
             wall_clock: Duration::from_mins(1),
             max_tool_calls: 50,
-            tool_concurrency: 4,
             tool_timeout: Duration::from_secs(30),
             policy: None,
             context_strategy: None,
@@ -406,7 +401,6 @@ async fn test_agent_hook_fatal_error_stops() {
             max_tokens: 100_000,
             wall_clock: Duration::from_mins(1),
             max_tool_calls: 50,
-            tool_concurrency: 4,
             tool_timeout: Duration::from_secs(30),
             policy: None,
             context_strategy: None,
@@ -479,7 +473,6 @@ async fn test_agent_hook_counts() {
             max_tokens: 100_000,
             wall_clock: Duration::from_mins(1),
             max_tool_calls: 50,
-            tool_concurrency: 4,
             tool_timeout: Duration::from_secs(30),
             policy: None,
             context_strategy: None,
@@ -505,7 +498,6 @@ async fn test_agent_stream() {
             max_tokens: 100_000,
             wall_clock: Duration::from_mins(1),
             max_tool_calls: 50,
-            tool_concurrency: 4,
             tool_timeout: Duration::from_secs(30),
             policy: None,
             context_strategy: None,
@@ -630,6 +622,58 @@ async fn max_tool_calls_budget_stops_the_tool_loop() {
         result.stop_reason,
         StopReason::MaxToolCallsExceeded
     ));
+}
+
+#[tokio::test]
+async fn a_run_stopped_mid_batch_answers_every_tool_call() {
+    let mut response = tool_call_response("noop");
+    let mut second = response.message.tool_calls[0].clone();
+    second.id = "tc_2".to_string();
+    response.message.tool_calls.push(second);
+    let agent = Agent::new(
+        Arc::new(MockProvider::new(vec![response])),
+        AgentConfig {
+            max_tool_calls: 1,
+            ..AgentConfig::default()
+        },
+    );
+
+    let result = agent.run(vec![types::user("go")]).await.unwrap();
+
+    let answered: Vec<&str> = result
+        .messages
+        .iter()
+        .filter_map(|message| match message {
+            Message::Tool(tool) => Some(tool.tool_use_id.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(answered, ["tc_1", "tc_2"]);
+}
+
+#[tokio::test]
+async fn oversized_history_is_compacted_before_the_first_call() {
+    struct Summarize;
+    impl crate::types::ContextStrategy for Summarize {
+        fn compact(&self, _: Vec<Message>, _: usize) -> Result<Vec<Message>, AppError> {
+            Ok(vec![types::user("summary")])
+        }
+    }
+    let agent = Agent::new(
+        Arc::new(MockProvider::single_text("ok")),
+        AgentConfig {
+            context_strategy: Some(Box::new(Summarize)),
+            ..AgentConfig::default()
+        },
+    );
+
+    // The mock accepts 128_000 input tokens.
+    let result = agent
+        .run(vec![types::user(&"x".repeat(600_000))])
+        .await
+        .unwrap();
+
+    assert_eq!(result.messages[0], types::user("summary"));
 }
 
 #[tokio::test]

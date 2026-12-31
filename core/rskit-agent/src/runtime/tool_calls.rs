@@ -102,7 +102,5 @@ fn append_tool_result(state: &mut RunState, tool_use_id: &str, tool_result: AppR
         Err(error) => (error.to_string(), true),
     };
 
-    state
-        .messages
-        .push(rskit_llm::tool_result_msg(tool_use_id, &content, is_error));
+    state.push_tool_result(tool_use_id, &content, is_error);
 }
