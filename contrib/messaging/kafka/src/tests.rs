@@ -371,6 +371,30 @@ async fn kafka_flush_with_zero_timeout_completes_without_broker() {
 }
 
 #[tokio::test]
+async fn kafka_flush_does_not_block_the_runtime() {
+    let config = Config {
+        brokers: vec!["127.0.0.1:1".to_string()],
+        security_protocol: SecurityProtocol::Plaintext,
+        allow_insecure_dev: true,
+        ..Config::default()
+    };
+    let producer = KafkaProducer::new(&config).unwrap();
+    let send = producer.send(Message::new("events", b"undeliverable".to_vec()));
+    tokio::pin!(send);
+    // One poll queues the message, which keeps flush waiting on the unreachable broker.
+    tokio::select! {
+        biased;
+        result = &mut send => panic!("delivery cannot complete: {result:?}"),
+        () = std::future::ready(()) => {}
+    }
+
+    let bystander = tokio::spawn(async {});
+    let _ = producer.flush(Duration::from_millis(200)).await;
+
+    assert!(bystander.is_finished(), "flush blocked the runtime thread");
+}
+
+#[tokio::test]
 async fn kafka_recv_returns_timeout_when_no_message_arrives() {
     let err = recv_next_with_timeout(std::future::pending::<()>(), Duration::from_millis(1))
         .await
