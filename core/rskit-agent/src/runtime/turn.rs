@@ -52,6 +52,12 @@ pub(crate) async fn run_turn(
         return Ok(TurnOutcome::stop(turn, StopReason::Aborted));
     }
 
+    // Compact before every call, including the first, so an oversized history never reaches the model.
+    state.compact_context(
+        provider.capabilities().max_input_tokens,
+        config.context_strategy.as_deref(),
+    )?;
+
     match llm::complete_turn(provider, config, state, turn_span.clone(), hook_token).await? {
         LlmCallOutcome::AbortedBeforeCall => {
             return Ok(TurnOutcome::stop(turn, StopReason::Aborted));
@@ -82,9 +88,6 @@ pub(crate) async fn run_turn(
     {
         return Ok(TurnOutcome::stop(turn + 1, stop_reason));
     }
-
-    let caps = provider.capabilities();
-    state.compact_context(caps.max_input_tokens, config.context_strategy.as_deref())?;
 
     if let Some(ref hooks) = config.hooks
         && emit_hook(

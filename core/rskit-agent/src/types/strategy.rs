@@ -1,6 +1,16 @@
 use rskit_errors::AppError;
 use rskit_llm::types::Message;
 
+/// Index where the last `keep` messages start, moved past tool results whose call falls outside them.
+pub(crate) fn window_start(messages: &[Message], keep: usize) -> usize {
+    let start = messages.len().saturating_sub(keep);
+    start
+        + messages[start..]
+            .iter()
+            .take_while(|message| matches!(message, Message::Tool(_)))
+            .count()
+}
+
 /// Strategy for compacting the message history when context is too large.
 pub trait ContextStrategy: Send + Sync {
     /// Compact the message list toward `max_tokens`.
@@ -26,7 +36,7 @@ impl ContextStrategy for FailStrategy {
     }
 }
 
-/// Keep only the system prompt (first message) and the last `keep_last` messages.
+/// Keep only the system prompt (first message) and the last `keep_last` messages, minus tool results whose call was dropped.
 ///
 /// This is a message-count strategy; `max_tokens` is accepted through the common strategy trait
 /// but is not used for token-aware trimming.
@@ -52,7 +62,7 @@ impl ContextStrategy for TruncateStrategy {
             result.push(messages[0].clone());
         }
 
-        let start = messages.len().saturating_sub(self.keep_last);
+        let start = window_start(&messages, self.keep_last);
         for msg in &messages[start..] {
             if matches!(msg, Message::System(_)) && !result.is_empty() {
                 continue;
@@ -110,6 +120,21 @@ mod tests {
         ];
         let result = strategy.compact(msgs, 100).unwrap();
         assert_eq!(result.len(), 2);
+    }
+
+    #[test]
+    fn truncation_never_keeps_a_result_without_its_call() {
+        let strategy = TruncateStrategy { keep_last: 2 };
+        let msgs = vec![
+            types::system("sys"),
+            types::assistant("calling"),
+            rskit_llm::tool_result_msg("tc_1", "found", false),
+            types::assistant("done"),
+        ];
+
+        let result = strategy.compact(msgs, 100).unwrap();
+
+        assert_eq!(result, [types::system("sys"), types::assistant("done")]);
     }
 
     #[test]

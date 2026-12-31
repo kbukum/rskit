@@ -14,6 +14,8 @@ pub(crate) struct RunState {
     pub(crate) total_usage: Usage,
     pub(crate) last_assistant: AssistantMessage,
     pub(crate) tool_calls_used: u32,
+    /// Ids of requested tool calls that have no result yet.
+    pending_tool_calls: Vec<String>,
     started_at: Instant,
 }
 
@@ -36,6 +38,7 @@ impl RunState {
                 usage: None,
             },
             tool_calls_used: 0,
+            pending_tool_calls: Vec::new(),
             started_at: Instant::now(),
         }
     }
@@ -53,8 +56,20 @@ impl RunState {
         self.total_usage.output_tokens += response.usage.output_tokens;
         self.total_usage.cached_tokens += response.usage.cached_tokens;
         self.total_usage.reasoning_tokens += response.usage.reasoning_tokens;
+        self.pending_tool_calls = response
+            .message
+            .tool_calls
+            .iter()
+            .map(|call| call.id.clone())
+            .collect();
         self.last_assistant = response.message.clone();
         self.messages.push(Message::Assistant(response.message));
+    }
+
+    pub(crate) fn push_tool_result(&mut self, tool_use_id: &str, content: &str, is_error: bool) {
+        self.pending_tool_calls.retain(|id| id != tool_use_id);
+        self.messages
+            .push(rskit_llm::tool_result_msg(tool_use_id, content, is_error));
     }
 
     pub(crate) fn total_tokens(&self) -> usize {
@@ -76,7 +91,11 @@ impl RunState {
         Ok(())
     }
 
-    pub(crate) fn finish(self, turn_count: u32, stop_reason: StopReason) -> AgentResult {
+    pub(crate) fn finish(mut self, turn_count: u32, stop_reason: StopReason) -> AgentResult {
+        // Models reject a history with unanswered tool calls, so calls a stop skipped get an error result.
+        for id in std::mem::take(&mut self.pending_tool_calls) {
+            self.push_tool_result(&id, "tool call not executed: the run stopped first", true);
+        }
         AgentResult {
             messages: self.messages,
             final_message: self.last_assistant,

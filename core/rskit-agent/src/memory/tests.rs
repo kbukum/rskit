@@ -93,6 +93,34 @@ async fn test_sliding_window_append_trims() {
     assert_eq!(loaded.len(), 3);
 }
 
+#[tokio::test]
+async fn sliding_window_never_keeps_a_result_without_its_call() {
+    let sw = SlidingWindowMemory::new(Arc::new(InMemoryStore::new()), 2).unwrap();
+    let call = Message::Assistant(rskit_llm::types::AssistantMessage {
+        content: vec![],
+        tool_calls: vec![rskit_llm::ToolUseBlock {
+            id: "tc_1".to_string(),
+            name: "lookup".to_string(),
+            input: serde_json::Map::new(),
+        }],
+        usage: None,
+    });
+    let messages = [
+        types::system("sys"),
+        types::user("a"),
+        call,
+        rskit_llm::tool_result_msg("tc_1", "found", false),
+        types::assistant("done"),
+    ];
+
+    sw.save("s1", &messages).await.unwrap();
+
+    assert_eq!(
+        sw.load("s1").await.unwrap(),
+        [types::system("sys"), types::assistant("done")]
+    );
+}
+
 #[test]
 fn test_sliding_window_zero_max_messages() {
     let inner = Arc::new(InMemoryStore::new());
