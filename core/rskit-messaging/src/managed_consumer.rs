@@ -2,15 +2,15 @@
 //! and graceful shutdown.
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
-use rskit_errors::{AppError, AppResult, ErrorCode};
+use rskit_errors::{AppResult, ErrorCode};
 use rskit_resilience::{LinearBackoff, RetryPolicy};
 use rskit_stream::SpawnedTask;
 use tracing;
 
 use crate::handler::MessageHandler;
+use crate::loop_slot::LoopSlot;
 use crate::metrics::{MetricsCollector, NoopMetrics};
 use crate::traits::MessageConsumer;
 
@@ -23,8 +23,7 @@ pub struct ManagedConsumer<T: Send + Sync + Clone + 'static> {
     metrics: Arc<dyn MetricsCollector>,
     recv_backoff: RetryPolicy,
     name: String,
-    running: Arc<AtomicBool>,
-    task: parking_lot::Mutex<Option<SpawnedTask>>,
+    consume_loop: LoopSlot,
 }
 
 impl<T: Send + Sync + Clone + 'static> ManagedConsumer<T> {
@@ -35,28 +34,27 @@ impl<T: Send + Sync + Clone + 'static> ManagedConsumer<T> {
 
     /// Returns `true` when the consumer loop is running.
     pub fn is_running(&self) -> bool {
-        self.running.load(Ordering::SeqCst)
+        self.consume_loop.is_running()
     }
 
     /// Start the consumption loop in a background tokio task.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error while the loop is running or stopping.
     pub fn start(&self) -> AppResult<()> {
-        if self.running.load(Ordering::SeqCst) {
-            return Err(AppError::new(
-                ErrorCode::InvalidInput,
-                format!("consumer '{}' is already running", self.name),
-            ));
-        }
+        self.consume_loop
+            .start(&format!("consumer '{}'", self.name), || self.spawn_loop())
+    }
 
+    fn spawn_loop(&self) -> SpawnedTask {
         let consumer = self.inner.clone();
         let handler = self.handler.clone();
         let metrics = self.metrics.clone();
         let recv_backoff = self.recv_backoff.clone();
-        let running = self.running.clone();
         let name = self.name.clone();
 
-        running.store(true, Ordering::SeqCst);
-
-        let task = SpawnedTask::spawn(move |cancel| async move {
+        SpawnedTask::spawn(move |cancel| async move {
             tracing::debug!(consumer = %name, "managed consumer loop started");
             let mut consecutive_errors: u32 = 0;
             loop {
@@ -65,7 +63,7 @@ impl<T: Send + Sync + Clone + 'static> ManagedConsumer<T> {
                         tracing::info!(consumer = %name, "managed consumer cancelled");
                         break;
                     }
-                    result = consumer.recv(std::time::Duration::from_secs(1)) => {
+                    result = consumer.recv(Duration::from_secs(1)) => {
                         match result {
                             Ok(msg) => {
                                 consecutive_errors = 0;
@@ -123,48 +121,37 @@ impl<T: Send + Sync + Clone + 'static> ManagedConsumer<T> {
                                         "recv error (retrying)"
                                     );
                                 }
-                                tokio::time::sleep(
-                                    recv_backoff.backoff_delay(consecutive_errors as usize),
-                                )
-                                .await;
+                                tokio::select! {
+                                    () = cancel.cancelled() => break,
+                                    () = tokio::time::sleep(
+                                        recv_backoff.backoff_delay(consecutive_errors as usize),
+                                    ) => {}
+                                }
                             }
                         }
                     }
                 }
             }
-            running.store(false, Ordering::SeqCst);
             tracing::debug!(consumer = %name, "managed consumer loop exited");
-        });
-
-        *self.task.lock() = Some(task);
-
-        Ok(())
+        })
     }
 
-    /// Stop the consumption loop and wait for it to drain.
+    /// Stop the consumption loop, wait for it, and close the consumer.
     pub async fn stop(&self) -> AppResult<()> {
-        if !self.running.load(Ordering::SeqCst) {
-            return Err(AppError::new(
-                ErrorCode::InvalidInput,
-                format!("consumer '{}' is not running", self.name),
-            ));
-        }
-
-        let task = {
-            let mut guard = self.task.lock();
-            guard.take()
-        };
-
-        if let Some(task) = task {
-            task.shutdown(std::time::Duration::from_secs(10)).await;
-        }
+        let stopping = self
+            .consume_loop
+            .stop(
+                &format!("consumer '{}'", self.name),
+                Duration::from_secs(10),
+            )
+            .await?;
 
         // Call close() to release broker connections and resources.
         if let Err(e) = self.inner.close().await {
             tracing::warn!(consumer = %self.name, error = %e, "error closing consumer");
         }
 
-        self.running.store(false, Ordering::SeqCst);
+        drop(stopping);
         tracing::debug!(consumer = %self.name, "managed consumer stopped");
         Ok(())
     }
@@ -223,15 +210,14 @@ impl<T: Send + Sync + Clone + 'static> ManagedConsumerBuilder<T> {
             metrics: self.metrics,
             recv_backoff: self.recv_backoff,
             name: self.name,
-            running: Arc::new(AtomicBool::new(false)),
-            task: parking_lot::Mutex::new(None),
+            consume_loop: LoopSlot::new(),
         }
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use std::sync::atomic::AtomicU32;
+    use std::sync::atomic::{AtomicU32, Ordering};
 
     use super::*;
     use crate::handler::FnHandler;
@@ -279,6 +265,38 @@ mod tests {
 
         managed.stop().await.unwrap();
         assert!(!managed.is_running());
+    }
+
+    #[tokio::test]
+    async fn a_panicked_loop_is_not_reported_as_running() {
+        let broker = InMemoryBroker::<String>::new(16);
+        let producer = broker.producer();
+        let consumer = broker.consumer();
+        crate::traits::MessageConsumer::subscribe(&consumer, &["test"])
+            .await
+            .unwrap();
+        let handler: Arc<dyn MessageHandler<String>> =
+            Arc::new(FnHandler::new(|_msg: Message<String>| async {
+                panic!("handler panicked");
+                #[allow(unreachable_code)]
+                Ok(())
+            }));
+        let managed = ManagedConsumerBuilder::new("test", Arc::new(consumer), handler).build();
+        managed.start().unwrap();
+        producer
+            .send(Message::new("test", "hello".to_string()))
+            .await
+            .unwrap();
+
+        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            while managed.is_running() {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("a dead loop must not report running");
+        managed.start().unwrap();
+        managed.stop().await.unwrap();
     }
 
     #[tokio::test]

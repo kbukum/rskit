@@ -24,6 +24,7 @@ Notable changes, following [Keep a Changelog](https://keepachangelog.com/en/1.1.
 
 ### Fixed
 
+- **messaging**: `ManagedConsumer` and `ConsumerRunner` start and stop through one record of their loop, so concurrent starts cannot orphan a task, a loop that died no longer reads as running, and receive backoff stops on cancellation.
 - **Breaking (worker)**: `Pool::shutdown` cancels running tasks' tokens, a task cancelled while queued completes as `Cancelled` without running, and emitted events are published before the final result. The unused `PoolConfig::dispatch`, `DispatchStrategy` and `RoundRobinDispatcher` are removed; old `dispatch` keys are ignored.
 - **Breaking (storage-s3, storage-gcs)**: `list` follows every result page up to the limit and returns keys without the configured prefix, so they can be passed back to the store. S3 errors are classified by HTTP status, so only a missing object reads as `NotFound`. `rskit_storage::unprefixed_key` reverses `prefixed_key`.
 - **Breaking (agent)**: `Agent::stream` yields `AppResult<AgentEvent>` and ends a failed run with the error instead of an `Aborted` completion. Human approval runs once and counts against the wall-clock budget rather than the tool timeout, and only tools hinted `idempotentHint` are retried. `Registry::prepare` returns a `PreparedCall` that separates approval from invocation, and `with_annotations` sets tool hints.

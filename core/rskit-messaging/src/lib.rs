@@ -33,6 +33,7 @@ pub mod errors;
 pub mod event;
 pub mod event_publisher;
 pub mod handler;
+mod loop_slot;
 pub mod managed_consumer;
 pub mod managed_producer;
 pub mod memory;
