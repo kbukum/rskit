@@ -21,6 +21,25 @@ pub(crate) fn publish_confirm_failed(error: lapin::Error) -> AppError {
     rabbitmq_external_error("publish confirm failed", error)
 }
 
+pub(crate) fn publish_unroutable(reply_code: u16, reply_text: &str) -> AppError {
+    AppError::new(
+        ErrorCode::NotFound,
+        format!("RabbitMQ publish unroutable: {reply_code} {reply_text}"),
+    )
+}
+
+pub(crate) fn publish_rejected() -> AppError {
+    rabbitmq_external_error("publish rejected", "broker did not accept the message")
+}
+
+pub(crate) fn publish_unconfirmed() -> AppError {
+    rabbitmq_external_error("publish unconfirmed", "publisher confirms are not enabled")
+}
+
+pub(crate) fn queue_bind_failed(error: lapin::Error) -> AppError {
+    rabbitmq_external_error("queue bind failed", error)
+}
+
 pub(crate) fn channel_close_failed(error: lapin::Error) -> AppError {
     rabbitmq_external_error("channel close failed", error)
 }
