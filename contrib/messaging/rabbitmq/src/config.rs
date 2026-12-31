@@ -25,9 +25,9 @@ pub struct RabbitMqConfig {
     pub base: BrokerConfig,
     /// AMQP connection URI. Credentials and query strings are rejected.
     pub uri: String,
-    /// Exchange used for publish routing; empty string uses `RabbitMQ`'s default direct exchange.
+    /// Exchange used for publish routing; empty string uses `RabbitMQ`'s default direct exchange. A named exchange must already exist, and subscribers bind their queues to it with the queue name as routing key.
     pub exchange: String,
-    /// Prefix added to queue/routing-key names.
+    /// Prefix added to queue/routing-key names; received topics have it removed.
     pub queue_prefix: String,
     /// Declare queues before publishing/subscribing.
     pub declare_queues: bool,

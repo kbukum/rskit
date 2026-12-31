@@ -24,6 +24,7 @@ Notable changes, following [Keep a Changelog](https://keepachangelog.com/en/1.1.
 
 ### Fixed
 
+- **Breaking (messaging-rabbitmq)**: subscribers bind their queues to a named exchange, which previously delivered nothing. Publishes are mandatory and broker-confirmed, so unroutable or unaccepted messages are errors instead of silent loss; closed channels are replaced, messages are persistent with durable queues, and received topics no longer carry `queue_prefix`.
 - **Breaking (messaging)**: serialized `DeadLetterEnvelope`s keep the original payload, so dead letters can be replayed instead of losing the message once the source is acknowledged. The envelope is now deserializable, serializing it requires a serializable payload, and `Debug` omits the payload.
 - **messaging**: `ManagedConsumer` and `ConsumerRunner` start and stop through one record of their loop, so concurrent starts cannot orphan a task, a loop that died no longer reads as running, and receive backoff stops on cancellation.
 - **Breaking (worker)**: `Pool::shutdown` cancels running tasks' tokens, a task cancelled while queued completes as `Cancelled` without running, and emitted events are published before the final result. The unused `PoolConfig::dispatch`, `DispatchStrategy` and `RoundRobinDispatcher` are removed; old `dispatch` keys are ignored.

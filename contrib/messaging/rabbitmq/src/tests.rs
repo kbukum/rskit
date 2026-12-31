@@ -406,16 +406,46 @@ fn rabbitmq_headers_round_trip_through_properties() {
         ("message-id".to_string(), "id-1".to_string()),
         ("tenant".to_string(), "acme".to_string()),
     ]);
-    let properties = crate::producer::publish_properties(&headers).unwrap();
+    let properties = crate::producer::publish_properties(&headers, true).unwrap();
 
     assert_eq!(crate::consumer::headers_from(&properties), headers);
+    assert_eq!(*properties.delivery_mode(), Some(2));
+    let transient = crate::producer::publish_properties(&headers, false).unwrap();
+    assert_eq!(*transient.delivery_mode(), None);
     let oversized = std::collections::HashMap::from([("x".repeat(256), "v".to_string())]);
     assert_eq!(
-        crate::producer::publish_properties(&oversized)
+        crate::producer::publish_properties(&oversized, true)
             .unwrap_err()
             .code(),
         ErrorCode::InvalidInput
     );
+}
+
+#[test]
+fn received_topics_drop_the_queue_prefix() {
+    let delivery = lapin::message::Delivery::mock(
+        1,
+        "events-exchange".into(),
+        "svc.orders".into(),
+        false,
+        Vec::new(),
+    );
+
+    assert_eq!(
+        crate::consumer::message_from(delivery, "svc.").topic,
+        "orders"
+    );
+}
+
+#[test]
+fn only_a_routed_acknowledgement_confirms_a_publish() {
+    use lapin::Confirmation;
+
+    crate::producer::check_confirmation(Confirmation::Ack(None)).unwrap();
+    for confirmation in [Confirmation::Nack(None), Confirmation::NotRequested] {
+        let error = crate::producer::check_confirmation(confirmation).unwrap_err();
+        assert_eq!(error.code(), ErrorCode::ExternalService, "{error}");
+    }
 }
 
 #[test]

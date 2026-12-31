@@ -15,7 +15,7 @@ use tracing::debug;
 
 use crate::Config;
 use crate::config::queue_for;
-use crate::connection::{configure_qos, connect, declare_queue};
+use crate::connection::{bind_queue, configure_qos, connect, declare_queue};
 use crate::error::{channel_failed, consume_failed};
 
 /// RabbitMQ-backed message consumer.
@@ -60,6 +60,9 @@ impl MessageConsumer<Vec<u8>> for RabbitMqConsumer {
             let channel = connection.create_channel().await.map_err(channel_failed)?;
             if self.config.declare_queues {
                 declare_queue(&channel, &queue, self.config.durable_queues).await?;
+                if !self.config.exchange.is_empty() {
+                    bind_queue(&channel, &queue, &self.config.exchange).await?;
+                }
             }
             configure_qos(&channel, self.config.effective_prefetch_count()?).await?;
             let consumer = channel
@@ -78,9 +81,13 @@ impl MessageConsumer<Vec<u8>> for RabbitMqConsumer {
             channels.push(channel);
         }
 
-        for (topic, consumer) in consumers {
-            self.buffer
-                .forward(topic, consumer.map(|delivery| delivery.map(message_from)));
+        for (queue, consumer) in consumers {
+            let prefix = self.config.queue_prefix.clone();
+            self.buffer.forward(
+                queue,
+                consumer
+                    .map(move |delivery| delivery.map(|delivery| message_from(delivery, &prefix))),
+            );
         }
 
         self.subscriptions.lock().push(RabbitMqSubscription {
@@ -114,8 +121,16 @@ impl EventConsumer for RabbitMqConsumer {
     }
 }
 
-fn message_from(delivery: lapin::message::Delivery) -> Message<Vec<u8>> {
-    let mut msg = Message::new(delivery.routing_key.to_string(), delivery.data);
+/// The delivered message, with the topic a producer would publish it to (the routing key without `queue_prefix`).
+pub(crate) fn message_from(
+    delivery: lapin::message::Delivery,
+    queue_prefix: &str,
+) -> Message<Vec<u8>> {
+    let routing_key = delivery.routing_key.as_str();
+    let topic = routing_key
+        .strip_prefix(queue_prefix)
+        .unwrap_or(routing_key);
+    let mut msg = Message::new(topic, delivery.data);
     msg.headers = headers_from(&delivery.properties);
     msg
 }
